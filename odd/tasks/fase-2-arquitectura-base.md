@@ -2,7 +2,7 @@
 
 Objetivo: implementar la base ejecutable del scanner en Go 1.27 (stdlib, sin CGO), con contratos de Fase 1,
 pruebas y evidencia reproducible.
-Rama: `master` (git inicializado por el usuario, 0 commits). Runner: `go test ./...`.
+Rama: `main` (repo publicado 2026-12-14; ver `README.md` §14). Runner: `go test ./...`.
 
 ## Specs
 

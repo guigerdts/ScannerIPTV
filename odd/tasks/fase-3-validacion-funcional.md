@@ -1,7 +1,7 @@
 # Fase 3 — Validación funcional real y pruebas end-to-end
 
 Objetivo: demostrar comportamiento funcional verificable con medios reales, servidores de prueba propios y el
-CLI real, sin fuentes externas no autorizadas. Rama: `master` (0 commits). Runner: `go test ./...`.
+CLI real, sin fuentes externas no autorizadas. Rama: `main` (repo publicado 2026-12-14). Runner: `go test ./...`.
 
 ## Specs
 

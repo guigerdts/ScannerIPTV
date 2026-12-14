@@ -87,8 +87,9 @@ source of truth.
   **One ffprobe costs ~240 ms and 30 MB** — it is the most expensive operation in the system; use it only at
   the decode level, never as a connectivity probe. Measured 8× parallelism yields only 1.85× speedup.
 - No local player (mpv/vlc/mediainfo absent). Loopback `127.0.0.1` bind works, so mock servers are viable.
-- No git repo (decisión del usuario): el código vive sin commitear y no hay historial. Fase 2 implementada
-  (`cmd/iptvscan`, `internal/...`, `Makefile`); estado y evidencia en `README.md` §14 y §19.
+- Repo Git en la rama `main`, publicado como `guigerdts/ScannerIPTV` (público desde 2026-12-14; visibilidad
+  revisable). Fase 2 implementada (`cmd/iptvscan`, `internal/...`, `Makefile`); estado y evidencia en
+  `README.md` §14 y §19.
 
 ## Tooling workflow (mandatory)
 

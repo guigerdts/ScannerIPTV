@@ -473,9 +473,10 @@ Estado actual: Fase 0 cerrada y ratificada (D1–D8). Fase 1 entregada, corregid
 el propietario el 2026-12-13** (evidencia primaria en `SPEC.md` §24: mensaje del propietario de las 21:21:27
 que declara la aprobación formal y abre Fase 2). Fase 2 implementada y con suite verde (`go test ./...`,
 `go vet`, `gofmt`), **pendiente de revisión del usuario**. Fase 0 ampliada **diseñada** (documentación;
-descubrimiento NO implementado). El usuario ejecutó `git init` (rama `master`): **0 commits** y todo el árbol
-sin seguimiento. No hay historial todavía; `.gitignore` excluye `bin/`, `runs/` y los temporales de
-compilación y pruebas.
+descubrimiento NO implementado). El repositorio está publicado en GitHub como `guigerdts/ScannerIPTV`
+(público desde 2026-12-14, rama `main`, commit inicial `0e01abe`). `.gitignore` excluye `bin/`, `runs/`,
+`ListaIPTV.m3u`, `.codegraph/` y los temporales de compilación y pruebas. Los informes de `docs/auditoria/`
+conservan el estado histórico del momento en que se escribieron (rama `master`, 0 commits).
 
 ### Fase 0 — Inspección y diagnóstico
 
