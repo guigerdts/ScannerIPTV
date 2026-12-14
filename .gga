@@ -1,0 +1,34 @@
+# Gentleman Guardian Angel — configuración de ScannerIPTV
+# Proyecto Go 1.27, CGO deshabilitado, ARM64 / Termux-PRoot.
+# Configurada para este repositorio; no reutiliza la plantilla TypeScript.
+
+# AI Provider (required)
+# Disponibles en este entorno: gemini, ollama, opencode. claude/codex/cursor no están instalados.
+# gemini 0.45.2 no tiene método de autenticación configurado (sin GEMINI_API_KEY ni auth en settings.json).
+# ollama no tiene servidor activo. Se usa opencode con un modelo free ya disponible en el runtime.
+PROVIDER="opencode:opencode/deepseek-v4.1-flash-free"
+
+# File patterns to include in review (comma-separated)
+# Go de producción y módulo. Los archivos de prueba se excluyen abajo (ver EXCLUDE_PATTERNS).
+FILE_PATTERNS="*.go,*.mod"
+
+# File patterns to exclude from review (comma-separated)
+# - *_test.go: la suite go test ya los ejercita; incluirlos triplica el volumen de revisión
+#   sin aportar valor contractual (decisión documentada en docs/fase-1-bis/13-gga).
+# - testdata/**: fixtures no ejecutables.
+# - bin/, runs/: artefactos y salidas de ejecución.
+# - go.sum: artefacto generado, no código.
+EXCLUDE_PATTERNS="*_test.go,testdata/**,bin/**,runs/**,go.sum"
+
+# File containing code review rules
+# Default: AGENTS.md
+RULES_FILE="AGENTS.md"
+
+# Strict mode: fail if AI response is ambiguous
+# Default: true
+STRICT_MODE="true"
+
+# Timeout in seconds for AI provider response
+# Default: 300 (5 minutes)
+# Subido porque el entorno PRoot es lento y la revisión de baseline abarca varios paquetes.
+TIMEOUT="600"

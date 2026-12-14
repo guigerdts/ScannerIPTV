@@ -1,0 +1,775 @@
+# Scanner IPTV autónomo
+
+Sistema local, autónomo en descubrimiento y ejecución, que busca fuentes IPTV públicas por iniciativa
+propia —o recibe las que el usuario aporte como semilla—, extrae canales, valida el contenido multimedia
+real y produce una lista M3U nueva y depurada, lista para importar en un reproductor IPTV compatible.
+
+**Salida principal:** `ListaIPTV.m3u` (M3U extendido, UTF-8). El usuario no revisa canales, no corrige
+URLs y no interpreta diagnósticos: ejecuta el scanner y recibe el archivo final.
+
+| | |
+|---|---|
+| Estado | Fase 0 cerrada y ratificada · Fase 0 ampliada **diseñada** · Fase 1 **aprobada el 2026-12-13** · Fases 2–3 implementadas |
+| Entorno objetivo | Ubuntu (aarch64) dentro de Termux, ejecución local |
+| Documento normativo | [`SPEC.md`](./SPEC.md) — **v2**, descubrimiento autónomo como núcleo |
+| Versión normativa anterior | [`docs/historico/SPEC-v1-original-2026-12-13.md`](docs/historico/SPEC-v1-original-2026-12-13.md) — v1 verbatim, sha256 `6da42f65…3790` |
+| Reglas para agentes | [`AGENTS.md`](./AGENTS.md) |
+
+## Precedencia documental
+
+1. **Este README** es la fuente de verdad operativa: interpretación precisa, contratos y estado del roadmap.
+2. **`SPEC.md`** es el documento normativo vigente (**v2**, 2026-12-14), que sustituye la definición v1.
+   Ante una discrepancia de redacción o de alcance, la intención normativa es la de `SPEC.md`; ante una
+   discrepancia de interpretación, detalle técnico o estado, manda este README. Toda divergencia debe
+   corregirse aquí, no en `SPEC.md`.
+3. **`docs/historico/SPEC-v1-original-2026-12-13.md`** conserva la especificación v1 verbatim. Es evidencia
+   histórica, no normativa vigente: no se edita y no se usa para resolver el alcance actual.
+4. **`AGENTS.md`** contiene solo reglas de trabajo para agentes; no define producto.
+
+Las etiquetas `R<n>` de este documento corresponden a la numeración de secciones de `SPEC.md`, de modo
+que cada requisito es rastreable en ambos archivos.
+
+## 0. Alcance vigente (`SPEC.md` v2, 2026-12-14)
+
+`SPEC.md` v2 define el producto como un **sistema autónomo de descubrimiento, rastreo, extracción, análisis,
+validación y consolidación de fuentes IPTV públicas**: encuentra listas y recursos por iniciativa propia y
+genera un M3U con los canales que cumplen los criterios de funcionalidad. El usuario **no** necesita aportar
+una lista para iniciar el descubrimiento; la entrada manual es una modalidad complementaria de siembra,
+corrección o ampliación.
+
+Estado real, sin ambigüedad:
+
+- **Implementado y probado localmente:** la capa de análisis/validación/consolidación/exportación (L0–L5,
+  detección por contenido, parsers, transporte con SSRF, nueve estados, D5, dedupe, journal redactado,
+  publicación atómica). Es la mitad "validar" del producto y se conserva intacta.
+- **Diseñado / NO implementado:** el descubrimiento autónomo (proveedores, crawler, frontier, parser de
+  documentos, procedencia, dedupe de fuentes). Diseño en
+  [`docs/fase-0-ampliada/`](docs/fase-0-ampliada/README.md).
+- **Bloqueado:** W3U sin especificación verificable; A5/A17 sin fuente autorizada; A16 sin reproductor
+  independiente; A-D1 sin implementación ni proveedor real; A-D7 sin fuente descubierta; A-D8 sin fuente real
+  accesible. Cada criterio tiene su propia dependencia; no se mezclan.
+- **"Autónomo" cubre dos sentidos que aquí se distinguen:** *autonomía de ejecución* (sin backend propio,
+  local) y *autonomía de descubrimiento* (busca fuentes por sí mismo). La primera está implementada; la
+  segunda está diseñada y no implementada.
+- La versión normativa anterior (validador de fuentes aportadas) se conserva verbatim en
+  [`docs/historico/SPEC-v1-original-2026-12-13.md`](docs/historico/SPEC-v1-original-2026-12-13.md)
+  (sha256 `6da42f65…3790`). No fue un fracaso: cumplió su especificación.
+- Ninguna capacidad de descubrimiento puede presentarse como terminada. La auditoría que motivó el cambio
+  está en
+  [`docs/auditoria/2026-12-14-informe-auditoria-producto.md`](docs/auditoria/2026-12-14-informe-auditoria-producto.md).
+
+## Entregables documentales
+
+El análisis de Fase 0 vive en `docs/fase-0/`; los contratos de Fase 1 —entregados, corregidos y **aprobados
+por el propietario el 2026-12-13** (evidencia en `SPEC.md` §24)— en `docs/fase-1/`; los fundamentos del
+descubrimiento en `docs/fase-0-ampliada/`; y la especificación anterior en `docs/historico/`. Este README
+solo resume y decide.
+
+| Documento | Contenido |
+|---|---|
+| [`01-diagnostico-entorno.md`](docs/fase-0/01-diagnostico-entorno.md) | Medición real de plataforma, runtimes, multimedia y red |
+| [`02-comparativa-tecnologica.md`](docs/fase-0/02-comparativa-tecnologica.md) | Python vs. Node vs. Go con métricas propias |
+| [`03-decisiones.md`](docs/fase-0/03-decisiones.md) | D1–D8 con alternativas, evidencia, riesgos y decisión ratificada |
+| [`04-arquitectura.md`](docs/fase-0/04-arquitectura.md) | Arquitectura, módulos, contratos, concurrencia, seguridad, estructura |
+| [`05-trazabilidad.md`](docs/fase-0/05-trazabilidad.md) | Matriz R1–R18 → módulo → prueba y A1–A20 → evidencia |
+| [`06-plan-pruebas-y-riesgos.md`](docs/fase-0/06-plan-pruebas-y-riesgos.md) | Estrategia de pruebas, fixtures, riesgos y puertas de calidad |
+| [`fase-1/01-contratos.md`](docs/fase-1/01-contratos.md) | Tipos, directivas, interfaces, invariantes I1–I16 y taxonomía de errores (revisión 2) |
+| [`fase-1/02-estados-y-advertencias.md`](docs/fase-1/02-estados-y-advertencias.md) | Niveles L0–L5, 9 estados, códigos de advertencia y mapeo a estado |
+| [`fase-1/03-reglas-de-funcionamiento.md`](docs/fase-1/03-reglas-de-funcionamiento.md) | Configuración, CLI, límites, journal, determinismo y capacidades declaradas |
+| [`fase-0-ampliada/README.md`](docs/fase-0-ampliada/README.md) | Índice y cobertura de los 25 contenidos de la Fase 0 ampliada (diseño del descubrimiento) |
+| [`fase-0-ampliada/10-evaluacion-d1-d8.md`](docs/fase-0-ampliada/10-evaluacion-d1-d8.md) | Evaluación individual de D1–D8 bajo el producto ampliado |
+| [`historico/SPEC-v1-original-2026-12-13.md`](docs/historico/SPEC-v1-original-2026-12-13.md) | Especificación v1 verbatim (validador de fuentes aportadas), sha256 `6da42f65…3790` |
+| [`auditoria/2026-12-14-informe-auditoria-producto.md`](docs/auditoria/2026-12-14-informe-auditoria-producto.md) | Auditoría adversarial que motivó el cambio de alcance |
+
+
+## 1. Objetivo, alcance y expectativa del usuario (`R1`, `R16`, `R17`)
+
+Construir un **sistema autónomo de descubrimiento y validación** de fuentes IPTV públicas cuyo resultado
+principal sea un archivo M3U utilizable. El producto es el archivo; el resto del sistema existe para
+garantizar que ese archivo contenga solo canales que realmente reproducen, y que el sistema encuentre las
+fuentes por sí mismo sin exigir una lista previa (`SPEC.md` §1, §5).
+
+**No es** (límite duro, no preferencia):
+
+- un reproductor IPTV;
+- un panel de administración o curaduría manual de canales;
+- un verificador de disponibilidad HTTP;
+- un buscador de enlaces sueltos o un crawler sin límites presentado como producto terminado;
+- un renombrador de archivos o cambiador de extensión;
+- un generador de listas con URLs no probadas;
+- un marcador automático de "funciona" ante HTTP 200;
+- un cliente de una API externa o backend cloud propio obligatorio;
+- un prototipo basado solo en mocks;
+- un módulo, plugin o integración de otra aplicación IPTV;
+- una herramienta que eluda DRM, autenticación, geobloqueo o límites del proveedor.
+
+## 2. Principios verificables (`R2`)
+
+Cada principio se traduce en una condición comprobable, no en una intención:
+
+| Principio | Condición verificable |
+|---|---|
+| Completitud | El sistema cubre ingesta, detección, parsing, validación multimedia, clasificación y exportación. Un entregable que solo verifica URLs no cumple. |
+| Autonomía de ejecución | Se ejecuta sin backend propio ni servicio cloud obligatorio; solo requiere red hacia las fuentes. |
+| Autonomía de descubrimiento | Encuentra fuentes sin que el usuario aporte una lista; la entrada manual es semilla complementaria, no requisito. Diseñada, **no implementada** en esta versión. |
+| Independencia | No importa, modifica ni depende de otra aplicación IPTV. Los reproductores son herramientas de prueba externas. |
+| Automatización | De fuente a `ListaIPTV.m3u` sin intervención por canal. |
+| Veracidad | Ningún canal se declara funcional por DNS, TCP o HTTP 200. Requiere evidencia multimedia (§9). |
+| Tolerancia a fallos | Fallo permanente, temporal, restricción del proveedor, error de formato y limitación del entorno se distinguen y se clasifican distinto. |
+| Preservación | Metadatos útiles conservados; URLs de reproducción intactas byte a byte. |
+| Evidencia | Cada capacidad declarada tiene prueba reproducible asociada. Sin prueba, la capacidad figura como no soportada. |
+| Seguridad | Sin evasión de DRM, control de acceso, geobloqueo ni límites. Solo fuentes y credenciales autorizadas. |
+| Entrega orientada al usuario | El resultado es el archivo. Logs y diagnósticos son auxiliares. |
+
+## 3. Entorno (`R3`)
+
+Verificado en esta máquina el 2026-12-13:
+
+| Dato | Valor |
+|---|---|
+| SO / arquitectura | Ubuntu 25.10 (PRoot sobre Termux), kernel `6.17.0-PRoot-Distro`, `aarch64` |
+| CPU | 8 núcleos ARM64 |
+| Memoria | 7,4 GB RAM + 8 GB swap (swap en uso: memoria efectiva escasa) |
+| Almacenamiento | `/` al 97 % — ≈8 GB libres |
+| Python | 3.13.7, con `EXTERNALLY-MANAGED` (instalar en venv, no con `pip` de sistema) |
+| Herramientas | `uv` 0.11, `node` 22, `gcc` 15, `clang` 21, `rustc` 1.100, `curl` 8.14, `git` 2.51 |
+| Multimedia | `ffmpeg`/`ffprobe` 9.0.2 (build Termux) con demuxers `hls`, `dash`, `mpegts`, `rtmp` y protocolo `https`. Sin reproductor local |
+| Coste medido | ffprobe ≈ **240 ms y 30 MB por invocación**; validación L5 real ≈ 6,3 s; paralelismo 8× rinde 1,85× |
+| Toolchain Go | `go1.27.4 android/arm64` (binario de Termux). Usar `go version`; `go --version` no es sintaxis válida |
+| Red | DNS y HTTPS saliente funcionales; registries npm/Go rápidos; `uv venv` + instalación de 5 paquetes en 5,2 s |
+| Pruebas locales | Loopback `127.0.0.1:0` operativo → servidores mock viables |
+| Repositorio | Sin `git init`, sin código |
+
+Consecuencias operativas:
+
+- Nada se asume disponible: cada dependencia, comando, puerto o capacidad se comprueba antes de usarla.
+- El espacio libre es escaso: fixtures pequeños, sin volcar segmentos completos, limpieza tras cada corrida.
+- ffprobe es la operación más cara del sistema: solo en el nivel de decodificación, nunca como sonda de red.
+- El motor se separa de la invocación. Primera entrega: CLI. Sin GUI.
+- Detalle completo y comandos de reproducción en `docs/fase-0/01-diagnostico-entorno.md`.
+
+## 4. Entradas admitidas (`R4`)
+
+La detección es **por contenido**: firmas, estructura, encabezados HTTP, tipo MIME. La extensión es un
+indicio secundario y nunca determina el parser.
+
+| Fuente | Detección requerida | Estado |
+|---|---|---|
+| M3U básico y extendido | Contenido `#EXTM3U` / `#EXTINF` | Planificado |
+| M3U8 como lista IPTV | Igual que M3U, decodificado UTF-8 | Planificado |
+| M3U8 como manifiesto HLS | `#EXT-X-` → **no es lista**, es un stream | Planificado |
+| W3U (JSON IPTV) | Esquema validado antes de procesar | **Requisito pendiente — no soportado** (D8, §13.1-B3) |
+| JSON de catálogo IPTV | Adaptador documentado; JSON arbitrario se rechaza | Planificado; **distinto** de W3U |
+| URL remota HTTP/S | Descarga + detección; redirecciones válidas; sin extensión es normal | Planificado |
+| Stream directo | URL provista por el usuario → entra al motor de validación | Planificado |
+| Xtream Codes | Server/base URL + usuario + contraseña; catálogo Live, categorías, metadatos | Planificado |
+| Stalker/MAG | Solo con autorización, documentación/muestras verificables y viabilidad técnica | **No soportado** hasta prueba real |
+| XMLTV/EPG | Fuente auxiliar; nunca es playlist | Planificado |
+
+Reglas de precisión:
+
+- Un formato no identificable con evidencia suficiente se clasifica **desconocido/no soportado** con causa
+  explícita. Nunca se procesa en silencio como M3U.
+- Cambiar la extensión no convierte un formato en otro.
+- Xtream es una API de catálogo, no una extensión de archivo.
+
+### 4.4 Clasificación de recursos
+
+Cada recurso se clasifica antes de procesarse, y la clasificación enruta el componente:
+
+| Recurso observado | Tipo | Destino |
+|---|---|---|
+| `#EXTM3U` + entradas `#EXTINF` | Lista de canales | Parser M3U |
+| `#EXT-X-STREAM-INF` | Manifiesto HLS maestro | Validador HLS (validar variante) |
+| `#EXT-X-TARGETDURATION` + segmentos | Manifiesto HLS de medios | Validador HLS (probar segmentos) |
+| `.mpd` / `<MPD>` | Manifiesto MPEG-DASH | Validador DASH |
+| Paquetes `0x47` de 188 bytes | Contenedor MPEG-TS | Validador de contenedor |
+| `<tv>` | Guía XMLTV | Módulo EPG |
+| JSON de catálogo | Fuente Xtream/adaptador | Cliente de catálogo |
+| HTML, login, vacío | No es stream | Error de formato |
+
+Un manifiesto de un solo canal **nunca** se trata como lista de canales.
+
+## 5. Parsing y normalización (`R5`)
+
+El parser debe comprender: `#EXTM3U`, `#EXTINF` y duración, nombre visible, `tvg-id`, `tvg-name`,
+`tvg-logo`, `group-title`, atributos adicionales, **directivas M3U por entrada y globales**, URL asociada,
+comentarios, líneas vacías, Unicode y entradas malformadas.
+
+Una entrada no es solo metadatos: es un bloque ordenado de directivas más una URL. El contrato
+(`fase-1/01` §3) conserva ese bloque y lo re-emite.
+
+| Directiva | Clase | Se re-exporta | Motivo |
+|---|---|---|---|
+| `#EXTVLCOPT:http-user-agent` | transporte | Sí | El reproductor la necesita para pedir el recurso |
+| `#EXTVLCOPT:http-referrer` / `http-referer` | transporte | Sí | Igual; muchos proveedores exigen Referer |
+| `#EXTHTTP` con `User-Agent`, `Referer` y cabeceras | transporte | Sí | Idem |
+| `#EXTGRP` | metadatos | Sí | Agrupación visible |
+| Comentario inocuo | comentario | Sí | No altera la reproducción |
+| `#KODIPROP` con clave de licencia o descifrado | no soportado | **No** | Sería evasión de DRM; la entrada pasa a `no compatible` |
+| Cualquier directiva de descifrado o de plugin del reproductor | no soportado | **No** | Queda fuera del perfil soportado |
+
+Requisitos verificables:
+
+- Cada `#EXTINF` se asocia a exactamente una URL y a **sus** directivas; una directiva de otra entrada no
+  se hereda ni se mezcla.
+- Atributos entrecomillados con espacios y comas internas no rompen la separación nombre/atributos.
+- Una entrada incompleta se detecta y se reporta **sin desplazar** la asociación de las siguientes.
+- Metadatos y directivas desconocidas se conservan cuando es seguro hacerlo; nunca se inventan.
+- Duplicados se detectan por criterio explícito y documentado (`fase-1/02` §4.2: URL, cabeceras y `tvg-id`
+  idénticos); **nombre igual no es duplicado**.
+- La URL **absoluta** de reproducción no se reescribe: tokens, parámetros, rutas, cabeceras y credenciales
+  se preservan byte a byte. Solo se resuelven URLs **relativas**, contra la base correcta (playlist remota
+  tras redirecciones, directorio de la playlist local o manifiesto padre según corresponda).
+- Se conservan `RawURL` (lo que llegó) y `URL` (lo que se exporta). Si la URL era absoluta, son idénticos.
+- Ningún secreto aparece en logs, informes ni nombres de archivo.
+
+## 6. Arquitectura de módulos (`R12`)
+
+Responsabilidades separadas, contratos explícitos, pruebas independientes por módulo:
+
+| Módulo | Responsabilidad | No hace |
+|---|---|---|
+| Ingesta | Obtener recurso local/remoto, límites de tamaño | Interpretar formato |
+| Detección | Clasificar el recurso (§4.4) | Parsear |
+| Parser M3U | Modelo de playlist y metadatos | Validar red |
+| Cliente Xtream | Autenticar, listar Live/categorías, construir URLs | Validar streams |
+| URL/red normalización | Resolver relativas, preservar original | Reescribir tokens |
+| Transporte HTTP/TLS | Timeouts, reintentos, TLS, headers, SSRF guard | Decidir clasificación |
+| Adaptadores multimedia | HLS, DASH, TS: estructura y segmentos | Descargar sin límite |
+| Validación de contenido | Evidencia multimedia real | Emitir resultado de usuario |
+| Clasificación/reintentos | Política y estados finales | Generar salida |
+| Concurrencia/cola | Límites, cancelación, progreso | Lógica de protocolo |
+| Generador M3U | Serializar y publicar atómicamente | Validar canales |
+| Persistencia | Estado temporal, historial técnico | Guardar secretos en claro |
+| CLI | Invocación y salida de usuario | Contener lógica de dominio |
+
+## 7. Pipeline
+
+```
+entrada → detección/validación de formato → parsing o adaptador de catálogo
+        → normalización (URL intacta) → encolado con concurrencia limitada
+        → validación escalonada (§8) → clasificación (§9) → revalidación de estabilidad
+        → serialización M3U → re-parse independiente → publicación atómica
+```
+
+Contratos completos, modelo de concurrencia, taxonomía de errores y estructura de directorios:
+[`docs/fase-0/04-arquitectura.md`](docs/fase-0/04-arquitectura.md).
+
+```
+cmd/iptvscan/      main + wiring
+internal/
+  cli config contract app
+  source detect m3u adapters xtream epg
+  transport urlutil media validate classify
+  jobs journal atomicfile apperr
+testdata/  tests/integration/
+```
+
+## 8. Niveles de evidencia de validación (`R6`, `R7`)
+
+Ningún nivel por sí solo autoriza "FUNCIONAL". **`FUNCIONAL` y `FUNCIONAL CON ADVERTENCIAS` exigen L5**:
+detección de pistas (L4) no es reproducción sostenida.
+
+| Nivel | Comprueba | Evidencia que aporta | No prueba |
+|---|---|---|---|
+| L0 Red | DNS, TCP, TLS, certificado | Alcanzabilidad del host | Que exista contenido |
+| L1 HTTP | Código, headers, redirecciones, tipo de contenido | Respuesta legítima del origen | Que sea multimedia |
+| L2 Estructura | Manifiesto, lista o contenedor interpretable; URLs relativas resueltas | Formato interpretable | Que los segmentos existan |
+| L3 Recursos | Segmentos/recursos referenciados accesibles y con tamaño plausible | Contenido descargable | Que sea decodificable |
+| L4 Decodificación | Pistas de vídeo/audio detectadas, códec/contenedor reconocidos (`ffprobe` sobre bytes locales, sin red) | Multimedia interpretable | **Que el contenido avance** |
+| L5 Avance | Ventana acotada: el tiempo de media avanza sobre bytes reales, medido con parser propio | Reproducción sostenida en la ventana | Compatibilidad con todo reproductor |
+
+Cómo se mide L5 (detalle en `fase-1/02` §1.1):
+
+- **No** se vuelve a invocar ffprobe: D3 lo reserva a L4.
+- Fuente segmentada: ≥ 2 segmentos en orden con timestamps monótonos y delta de media ≥
+  `validate.advance_min_media` (default 1 s).
+- Fuente continua: lectura durante `validate.advance_window` con PTS/`tfdt` avanzando.
+- Un segmento aislado no demuestra avance. Una ventana que no alcanza la evidencia mínima deja el canal en
+  `INDETERMINADO`, nunca en "con advertencias".
+
+Relación L4/L5 (una sola verdad, código y documentos alineados):
+
+- **L4 aporta** que el medio tiene al menos `validate.min_tracks` pista(s) decodificable(s) con códec y
+  contenedor reconocidos. No demuestra avance, duración ni que el flujo siga vivo.
+- **L5 aporta** el avance real de media sobre bytes obtenidos por nuestro transporte: unidades, delta de
+  media y discontinuidades. Es la única evidencia que autoriza `FUNCIONAL` / `FUNCIONAL CON ADVERTENCIAS`.
+- **L4 es puerta de L5** en todas las rutas (manifiesto o stream directo): sin L4 no se intenta L5, porque el
+  contrato exige decodificar antes de medir (tabla por recurso, `fase-1/02` §1.2).
+- **ffprobe ausente** produce `probe.unavailable` y el canal queda `INDETERMINADO` (doc 03, `ffprobe.path`).
+  El veredicto no se apoya en la evidencia de ffprobe, pero sí requiere que L4 pueda ejecutarse.
+- **ffprobe recibe bytes locales**, nunca la red: la muestra es acotada (256 KiB) y su truncamiento no es un
+  límite excedido.
+
+Reglas:
+
+- HTML de error, página de login o respuesta vacía nunca cuentan como stream.
+- HLS en vivo: se prueban segmentos acotados, nunca la emisión completa.
+- Los formatos no soportados se reportan como **NO COMPATIBLE**, no como caídos.
+- Un stream directo sin manifiesto **no es inválido por eso**: su L2 es el reconocimiento de contenedor por
+  bytes, no la existencia de un `.m3u8`. Un MPD válido, en cambio, solo habilita L3.
+- Herramientas locales (ffmpeg/ffprobe) solo se usan si están disponibles y verificadas en el entorno.
+- La prueba genérica no autoriza a afirmar compatibilidad con cualquier reproductor.
+
+## 9. Clasificación de canales (`R7`)
+
+Estados únicos, definidos en un solo lugar del código:
+
+| Estado | Criterio de entrada |
+|---|---|
+| FUNCIONAL | Alcanzó **L5** con multimedia válido y sin advertencias de clase `playback` |
+| FUNCIONAL CON ADVERTENCIAS | Alcanzó **L5** con incidencias `playback` no impeditivas |
+| INESTABLE | Alcanzó L5 y dejó de funcionar dentro de la ventana de estabilidad, o continuidad bajo umbral |
+| NO DISPONIBLE | Inaccesible tras agotar la política de reintentos (404/410 persistentes) |
+| ERROR DE AUTENTICACIÓN | Credenciales o autorización rechazadas; no se reintenta |
+| ERROR DE FORMATO | Entrada o respuesta no interpretable |
+| ERROR DE RED | DNS, conexión, TLS, timeout u otra incidencia de transporte |
+| NO COMPATIBLE | Formato o características fuera del perfil soportado: DRM, esquema, contenedor |
+| INDETERMINADO | Evidencia insuficiente para un veredicto fiable, incluida L5 sin evidencia mínima |
+
+- Un timeout aislado **no** descarta un canal: primero se aplica la política de reintentos.
+- Un veredicto no se emite con una única prueba instantánea. L4 sin L5 es `INDETERMINADO`.
+- La lista por defecto incluye **solo `FUNCIONAL`**. Los `INDETERMINADO` y los estados fallidos no se
+  incluyen nunca como si fueran funcionales.
+- `--include-warnings` añade `FUNCIONAL CON ADVERTENCIAS`. `--strict` fuerza solo `FUNCIONAL` y anula
+  `export.include_warnings` de la configuración. Juntos son un error de uso (D5).
+- Solo las advertencias de clase `playback` rebajan un canal a `FUNCIONAL CON ADVERTENCIAS`. Las de clase
+  `metadata` (p. ej. sin logo, sin coincidencia EPG, sin grupo, sin `tvg-name`, nombre duplicado o
+  discordante, extensión atípica, URL repetida) se registran en el journal y **nunca** alteran el estado: no
+  son problemas de reproducción. Lista normativa en `fase-1/02` §4.
+
+## 10. Reintentos, concurrencia y límites (`R8`, `R9`)
+
+Todo parámetro es configuración documentada, no constante oculta. Valores iniciales **propuestos** (a
+validar en Fase 0/3; no son requisitos del usuario):
+
+| Parámetro | Propuesta inicial |
+|---|---|
+| Timeout DNS / conexión / lectura | 5 s / 5 s / 10 s |
+| Intentos por canal | 3 (1 + 2 reintentos) con backoff exponencial y jitter |
+| Timeout total por canal | 60 s |
+| Concurrencia global / por host | 8 / 2 |
+| **Procesos `ffprobe` simultáneos** | **2** (tope global, conservador; pendiente de benchmark) |
+| Tamaño máximo de playlist | Límite configurable, con streaming o lotes |
+| Segmentos HLS probados | 2–3, con tope de bytes por canal |
+| Ventana de avance L5 / estabilidad | 2 s (mínimo 2 segmentos) / 10 s |
+| Criterio de duplicado | URL efectiva idéntica (huella SHA-256) **y mismas cabeceras de transporte** + mismo `tvg-id`; nunca solo nombre |
+
+Los tres límites de concurrencia son independientes y no se sustituyen: `jobs.workers` acota tareas,
+`jobs.per_host` acota conexiones por proveedor y `jobs.media_procs` acota procesos multimedia vivos. Un
+worker que espera turno de `ffprobe` no debe retener una conexión HTTP abierta si puede evitarlo.
+
+Requisitos no negociables: cancelación segura, detección de tareas sin progreso, progreso por etapas,
+recuperación ante interrupción cuando sea viable, protección contra ejecución duplicada de la misma tarea,
+límites de conexión por host para no saturar al proveedor, y métricas de tiempo/memoria/throughput/errores.
+No se aumenta la concurrencia sin medir el efecto sobre la red y el dispositivo.
+
+## 11. Contrato de salida (`R10`)
+
+| Artefacto | Formato | Condición |
+|---|---|---|
+| `ListaIPTV.m3u` | M3U extendido, UTF-8, `#EXTM3U` | Salida por defecto; nombre configurable |
+| `ListaIPTV.m3u8` | La misma lista, extensión UTF-8 | Alternativa equivalente, nunca manifiesto HLS |
+| `GuiaIPTV.xml` | XMLTV | Opcional, siempre archivo separado |
+| W3U/JSON | JSON según esquema validado | Solo con exportador implementado y probado en un reproductor real. W3U sigue **pendiente (D8)**; no se exporta por conjetura |
+
+Invariantes del M3U publicado:
+
+- Encabezado `#EXTM3U` y entradas `#EXTINF` bien formadas.
+- Exactamente una URL de reproducción por entrada; sin huérfanas, vacías ni truncadas.
+- `tvg-id`, `tvg-name`, `tvg-logo`, `group-title` preservados cuando existen.
+- Directivas de transporte preservadas con su entrada (`#EXTVLCOPT`, `#EXTHTTP`, `#EXTGRP`), en su orden
+  original y antes de la URL. Las directivas de DRM o descifrado **no** se exportan.
+- URL efectiva correcta: la absoluta se copia byte a byte; la relativa se resuelve contra su base y nunca se
+  reconstruye una absoluta.
+- Orden original por `Seq`, independiente del orden de finalización de las goroutines.
+- Parámetros, tokens y cabeceras requeridos intactos.
+- Sin duplicados confirmados.
+- UTF-8 válido (la extensión `.m3u` no implica codificación antigua).
+
+**Publicación atómica obligatoria:** escribir temporal → re-parsear con un parser independiente →
+verificar sintaxis, codificación y emparejamiento `#EXTINF`/URL → revalidar según ventana de estabilidad →
+mover a destino. Una lista truncada o inválida nunca se publica como resultado satisfactorio.
+
+**Política de exportación (`D5`, ratificada):** por defecto solo `FUNCIONAL`; `--include-warnings` añade
+`FUNCIONAL CON ADVERTENCIAS`; `--strict` fuerza solo `FUNCIONAL` y anula `export.include_warnings` de la
+configuración; ambos flags juntos son error de uso (salida `2`). Ningún flag exporta estados fallidos ni
+`INDETERMINADO`. El detalle de la clasificación de advertencias está en §9 y en
+[`docs/fase-1/02-estados-y-advertencias.md`](docs/fase-1/02-estados-y-advertencias.md).
+
+**Corrida parcial:** si alguna fuente falla como unidad o queda truncada a mitad de lectura y al menos un
+canal es exportable, se publica el artefacto y se marca la corrida como parcial (línea `PARTIAL` en stderr,
+`"partial": true` y `sources_failed`/`sources_truncated` en `summary.json`). No se presenta como corrida
+completa. `--strict-sources` convierte esa situación en fallo sin artefacto (salida `1`). Detalle en
+[`fase-1/03`](docs/fase-1/03-reglas-de-funcionamiento.md) §2.2.
+
+## 12. Seguridad y datos (`R11`, `D6`)
+
+- Credenciales Xtream son secretos: no se imprimen, no se registran en claro, no se incluyen en informes ni
+  en archivos distintos de las URLs que las necesitan para reproducir.
+- **Redacción por denegación**: el journal oculta `userinfo`, todos los valores de `query`, el `fragment` y
+  todos los segmentos de `path` salvo el último cuando parece un nombre de archivo inocuo. No existe una
+  lista blanca de parámetros "seguros". Detalle en `fase-1/03` §6.1.
+- Se conserva un `fingerprint` SHA-256 de la URL efectiva para trazabilidad, nunca la URL completa.
+- El artefacto de salida conserva la URL íntegra y sus cabeceras: es lo que el reproductor necesita. La
+  redacción no se aplica al M3U publicado.
+- Protección SSRF: rechazo de hosts privados/loopback/link-local y redirecciones hacia ellos, validación de
+  esquema, tamaño y tipo de contenido, límite de descargas y segmentos. La única excepción es
+  `transport.allow_loopback: true` en un archivo de configuración de pruebas locales; no existe flag de CLI
+  para desactivar la guarda.
+- **Cabeceras entre orígenes (cierre técnico de Fase 3).** El origen se define por esquema + host normalizado
+  + puerto efectivo. Al cambiar de origen no se reenvían credenciales ni cabeceras personalizadas: se eliminan
+  `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`, `Referer` y toda cabecera de `#EXTHTTP`;
+  sobrevive solo una allowlist mínima (`User-Agent`, `Accept`, `Accept-Language`). Se aplica a redirecciones
+  HTTP, variantes y media playlists HLS, segmentos, `EXT-X-MAP`, init y media segments DASH y cualquier
+  solicitud secundaria. No se confía en las cabeceras del manifiesto remoto entre orígenes. Detalle y pruebas
+  en §19.3.
+- El contenido recibido no se ejecuta.
+- Sin evasión de DRM, autenticación, geobloqueo ni límites. Una directiva `#KODIPROP` de licencia convierte
+  la entrada en `NO COMPATIBLE`; no se intenta descifrar.
+
+## 13. Decisiones técnicas D1–D8 (ratificadas 2026-12-13)
+
+Resueltas mediante medición y documentación (Context7 donde aplica), y **ratificadas por el usuario**. El
+análisis completo —alternativas, ventajas, compatibilidad, evidencia, riesgos y contrapropuesta— está en
+[`docs/fase-0/03-decisiones.md`](docs/fase-0/03-decisiones.md).
+
+| ID | Decisión ratificada | Justificación en una línea | Estado |
+|---|---|---|---|
+| D1 | **Go 1.27, stdlib, sin CGO** | Concurrencia/cancelación nativas y binario único sin runtime en Termux; la CPU no es el factor decisivo | Ratificada |
+| D2 | `net/http` + `context`, `Transport` propio, semáforo por host | Timeouts por fase, redirects controlados y límite por proveedor con stdlib | Ratificada |
+| D3 | **ffprobe externo solo en L4** | Cubre HLS/DASH/TS sin reimplementar demuxers; 240 ms/30 MB obligan a reservarlo | Ratificada |
+| D4 | DASH: validación de manifiesto + ffprobe, no cliente completo | Cubre "¿reproduce?" sin construir un cliente DASH; DRM → NO COMPATIBLE | Ratificada |
+| D5 | **Solo `FUNCIONAL` por defecto**; `--include-warnings` añade advertencias; `--strict` anula la configuración | El usuario excluye advertencias del umbral predeterminado; solo las de clase `playback` rebajan el estado | Ratificada (invertida) |
+| D6 | Historial en JSONL; sin URLs completas, solo huella y URL redactada | Cero dependencias y protección de credenciales (R11) | Ratificada |
+| D7 | Binario estático + `make build/test/lint/bench` | Instalación reproducible sin contenedores ni venv | Ratificada |
+| D8 | W3U **no soportado** hasta tener spec o muestras | Sin evidencia verificable (búsqueda web 402); implementarlo sería violar R2 | Ratificada como no soportado |
+
+D1–D8 están ratificadas por el usuario. Las correcciones de la auditoría de Fase 1 **no revocan** ninguna
+decisión: añaden notas de precisión donde una frase contradecía un contrato corregido. El sentido
+ratificado de cada decisión se mantiene.
+
+### 13.1 Correcciones de la auditoría de Fase 1
+
+| ID | Bloqueador | Documentos afectados | Resolución | Estado |
+|---|---|---|---|---|
+| B1 | `functional` sin L5 | `fase-1/01` §3–§5, `02` §1–§3, `03` §1, README §8–§9, AGENTS | L5 obligatorio; `Advance` medido con parser propio; ffprobe sigue solo en L4 | Resuelto |
+| B2 | `play.window_short` contradictorio | `02` §4.1/§7, `06` | Código eliminado; ventana insuficiente → `indeterminate` con `advance.*` | Resuelto |
+| B3 | W3U frente a D8 | README §4/§13.1, `03` §8.1, `05`, `06` | Requisito registrado como pendiente; A4 abierto; distinto del JSON de catálogo | Resuelto documentalmente; desbloqueo externo pendiente |
+| B4 | Pérdida de directivas M3U | `fase-1/01` §3, README §5/§11, `06` | `Directive` + política de preservación; DRM no se exporta | Resuelto |
+| B5 | URL original vs. efectiva | `fase-1/01` §3, README §5, `05`, `06` | `RawURL`/`URL`, reglas de resolución por base | Resuelto |
+| B6 | DASH y streams directos | `02` §1.2, `03` §8, README §8 | Ruta de evidencia por tipo; MPD válido no autoriza funcional | Resuelto |
+| B7 | Redacción de secretos | `fase-1/03` §6.1, README §12, `03-decisiones` D6 | Denegación por defecto; sin lista blanca; prueba de artefactos | Resuelto |
+| B8 | Concurrencia global de ffprobe | `fase-1/03` §1/§4, `04-arquitectura` §6, README §10 | `jobs.media_procs` con semáforo global; default 2 conservador | Resuelto; valor óptimo pendiente de benchmark |
+| B9 | Reintentos HTTP | `fase-1/03` §3, `02` §3, `06` | Tabla única por status/clase; 404/410 no se reintentan | Resuelto |
+| B10 | Orden determinista | `fase-1/01` I15, `03` §7, README §11, `06` | `Seq` + buffer de reordenamiento antes de publicar | Resuelto |
+| B11 | Fuentes múltiples y fallos parciales | `fase-1/03` §2.2, README §11/§14, `06` | `SourceResult`, marcado `PARTIAL`, `--strict-sources` | Resuelto |
+| B12 | Validación de configuración | `fase-1/03` §1.1 | Tabla completa tipo/default/rango/relación; validación previa | Resuelto |
+
+## 14. Roadmap (`R13`)
+
+Estado actual: Fase 0 cerrada y ratificada (D1–D8). Fase 1 entregada, corregida (B1–B12) y **aprobada por
+el propietario el 2026-12-13** (evidencia primaria en `SPEC.md` §24: mensaje del propietario de las 21:21:27
+que declara la aprobación formal y abre Fase 2). Fase 2 implementada y con suite verde (`go test ./...`,
+`go vet`, `gofmt`), **pendiente de revisión del usuario**. Fase 0 ampliada **diseñada** (documentación;
+descubrimiento NO implementado). El usuario ejecutó `git init` (rama `master`): **0 commits** y todo el árbol
+sin seguimiento. No hay historial todavía; `.gitignore` excluye `bin/`, `runs/` y los temporales de
+compilación y pruebas.
+
+### Fase 0 — Inspección y diagnóstico
+
+- [x] Revisar repositorio, historial y estado de trabajo (vacío, sin git)
+- [x] Inspeccionar entorno: SO, arquitectura, recursos, dependencias, conectividad
+- [x] Diagnóstico de riesgos y dependencias
+- [x] Plan técnico trazable contra `R1`–`R18`
+- [x] Comparativa tecnológica con métricas propias
+- [x] Arquitectura, contratos y estructura de directorios
+- [x] D1–D8 resueltas y ratificadas
+- [x] Ratificación del usuario (D5 invertida: solo `FUNCIONAL` por defecto)
+- **Evidencia:** `docs/fase-0/01`–`06`. **Cierre:** ratificación registrada en §13.
+
+### Fase 0 ampliada — Descubrimiento autónomo (diseño)
+
+- [x] Definición oficial, alcance y métricas de éxito
+- [x] Arquitectura conceptual e integración con L0–L5
+- [x] Motor de descubrimiento y contrato de proveedores
+- [x] Crawler acotado, `robots.txt` y política de acceso
+- [x] Evaluación del parser HTML (Context7; dependencia NO adoptada)
+- [x] Descubrimiento recursivo, frontier persistente y procedencia
+- [x] Modelo de fuentes/canales, estados independientes y deduplicación
+- [x] Evaluación D1–D8 y matriz de reutilización Fase 1–3
+- [x] Seguridad, límites, CLI/configuración y criterios de aceptación
+- **Evidencia:** `docs/fase-0-ampliada/` (17 documentos). **Estado:** `[DISEÑADO / NO IMPLEMENTADO]`.
+
+### Fase 1 — Especificación verificable
+
+- [x] Requisitos trazables con IDs (R1–R18 ↔ contratos ↔ pruebas)
+- [x] Contratos entre módulos revisados (`fase-1/01`)
+- [x] Estados, errores, límites y criterios de clasificación cerrados (`fase-1/02`, `fase-1/03`)
+- [x] Clasificación de advertencias: `playback` vs. `metadata` (D5)
+- [x] Capacidades implementables vs. limitaciones reales (`fase-1/03` §8–§9)
+- [x] Correcciones de auditoría B1–B12 aplicadas y verificadas (§13.1)
+- [x] **Aprobación del usuario** — puerta de Fase 1: **DEMOSTRADA (2026-12-13)**. Evidencia: mensaje del
+  propietario de las 21:21:27 que declara "La Fase 1 está formalmente APROBADA por el usuario" y abre Fase 2
+  para implementar los contratos aprobados. Los registros "pendientes de aprobación" son el estado previo de
+  las 21:13, conservados como historia. Ver `SPEC.md` §24 y PR-01 resuelto en
+  `docs/fase-0-ampliada/16-plan-fases-y-pendientes.md`.
+- **Salida:** contratos revisados y coherentes, base de la Fase 2. Fase 1 **entregada, corregida y aprobada**.
+
+### Fase 2 — Implementación por módulos
+
+- [x] Ingesta + detección + parser M3U con directivas y `RawURL`/`URL` (`internal/source`, `internal/detect`,
+  `internal/m3u`)
+- [x] Transporte HTTP/TLS con cabeceras por entrada + resolución de URLs (`internal/transport`,
+  `internal/urlutil`)
+- [x] Adaptadores HLS y contenedores (`internal/adapters/hls`, `internal/adapters/dash`)
+- [x] Validación escalonada L0–L5, con L5 medido por parser propio (`internal/app`, `internal/media`)
+- [x] Semáforo global de `ffprobe` (`jobs.media_procs`) (`internal/app`, `internal/media`)
+- [x] `ffprobe` sin red: L4 interpreta solo bytes locales obtenidos por nuestro transporte (barrera SSRF
+  verificada con pruebas; `internal/media`, `internal/app`)
+- [x] Reintentos, concurrencia, cancelación y reordenamiento por `Seq` (`internal/transport`,
+  `internal/jobs`)
+- [x] Fuentes múltiples con publicación parcial marcada (`PARTIAL`) (`internal/source`, `internal/app`)
+- [x] Cliente Xtream (`internal/adapters/xtream`)
+- [x] Generador M3U + publicación atómica (`internal/m3u`, `internal/atomicfile`)
+- [x] Integración extremo a extremo — **pruebas locales**: servidores `httptest` y muestras `ffmpeg`
+  generadas en `t.TempDir()`. No es evidencia de fuentes reales (A5, Fase 3).
+- **Evidencia:** `make test` verde (20 paquetes `ok`), `go vet ./...` limpio, `gofmt -l .` vacío,
+  `make build` produce `bin/iptvscan` (ELF aarch64, `CGO_ENABLED=0`). Cobertura por paquete en el informe de
+  Fase 2. `make race` está **bloqueado por entorno** (`-race` no soportado en `android/arm64`).
+- **Salida:** base ejecutable con contratos de Fase 1. W3U sigue **pendiente** (no soportado, no borrado);
+  Stalker/MAG y DRM siguen fuera de alcance. Fase 2 **pendiente de revisión del usuario**, no aprobada.
+
+### Fase 3 — Pruebas reales
+
+Evidencia: `internal/e2e/*_test.go` con medios reales generados por `ffmpeg` en `t.TempDir()` y servidores
+`httptest` propios; CLI real (`cli.Run`) y relectura independiente del M3U publicado. Todo en verde con
+`CGO_ENABLED=0 go test ./...`.
+
+- [x] M3U válido, malformado, atributos variados — Flujos A/B, subtest `cuerpo_html`
+- [x] M3U remoto y redirecciones — servidor `httptest` propio; redirección a IP privada bloqueada
+  (`TestSecurityRedirectToPrivateIPBlocked`)
+- [x] Xtream con credenciales válidas e inválidas — contra servidor Xtream **simulado** local
+  (`TestFlowF_XtreamLocal`, `http_401`). Catálogo Xtream real `BLOQUEADO POR FALTA DE FUENTE AUTORIZADA`
+- [x] HLS maestro y de medios; segmentos válidos, ausentes y transitorios — Flujos C/C2 (fMP4)/C3 (DRM),
+  `TestLadderManifestTruncated`, `TestStabilityManifestBecomesUnstable`
+- [x] MPEG-TS válido y HTML que simula stream — Flujo D; HTML→`format_error`
+- [x] DNS, TLS, timeout, desconexión — `TestLadderFailureStates` (dns/connect), `TestLadderTimeout`,
+  `TestFlowI_Cancellation`
+- [x] Duplicados y metadatos incompletos — Flujo B; `TestFlowG_XMLTVMetadataWarnings` (`metadata` no degrada)
+- [x] Listas grandes y múltiples hosts — `BenchmarkParseLargePlaylist` (5000 entradas); `jobs.per_host`
+- [x] Cancelación, recuperación, escritura atómica — Flujo I; `atomicfile` (temp→re-parse→rename). El punto
+  de commit es el `rename` exitoso: una cancelación anterior elimina el temporal y no publica; una posterior
+  reporta publicación confirmada (§19.3)
+- **Salida:** motor validado localmente de punta a punta (L0–L5, nueve estados, D5, SSRF, journal
+  redactado). Los mocks/servidores propios demuestran mecánica y multimedia real local, **no** sustituyen
+  integración con fuentes autorizadas: validación externa A5/A17 sigue
+  `BLOQUEADA POR FALTA DE FUENTE AUTORIZADA`, y A16 por falta de reproductor independiente. W3U real sigue sin soporte (rechazado con
+  `w3u.unsupported`). Fase 3 **parcial, pendiente de validación externa**. El cierre técnico posterior corrigió
+  cabeceras entre orígenes, publicación tras cancelar y `RandomHex` (§19.3); no altera este veredicto de
+  validación externa.
+
+### Fase 4 — Validación del artefacto
+
+- [ ] Corrida completa del scanner
+- [ ] Parseo independiente del M3U generado
+- [ ] Revalidación de una muestra representativa (o de todos los canales si es viable)
+- [ ] Importación en al menos un reproductor IPTV independiente
+- [ ] Reproducción real registrada con evidencia
+- [ ] Segundo reproductor cuando esté disponible
+
+### Fase 5 — Entrega
+
+- [ ] Código fuente completo
+- [ ] Instrucciones reproducibles para Ubuntu/Termux
+- [ ] Configuración de ejemplo sin secretos
+- [ ] Suite de pruebas y resultados
+- [ ] Evidencia de una ejecución real
+- [ ] M3U de prueba generado con fuentes autorizadas
+- [ ] Limitaciones conocidas separadas de defectos pendientes
+
+## 15. Criterios de aceptación (`R18`)
+
+Ninguno se marca sin evidencia reproducible.
+
+- [ ] A1 Ejecuta localmente en el Ubuntu de Termux
+- [ ] A2 Detecta formatos por contenido, no por extensión
+- [ ] A3 Acepta M3U y M3U8, extendidas, y distingue manifiestos HLS
+- [ ] A4 Admite W3U/JSON con esquema validado y adaptador probado — **W3U pendiente (D8); A4 no puede
+  cerrarse**; el JSON de catálogo es un requisito distinto
+- [ ] A5 Acepta URLs remotas y Xtream; portales adicionales solo con soporte verificado
+- [ ] A6 Distingue listas, manifiestos HLS/DASH, medios TS y XMLTV
+- [ ] A7 Analiza y normaliza metadatos sin romper la reproducción
+- [ ] A8 Valida contenido multimedia, no solo conectividad
+- [ ] A9 Distingue fallos temporales de permanentes
+- [ ] A10 Implementa reintentos y límites seguros
+- [ ] A11 Procesa listas grandes con consumo controlado
+- [ ] A12 Genera M3U extendido UTF-8 con escritura atómica
+- [ ] A13 Exporta M3U8 equivalente y otros formatos solo si están implementados y probados
+- [ ] A14 Mantiene XMLTV/EPG como archivo auxiliar separado
+- [ ] A15 El archivo final contiene solo canales que superaron el criterio de validación
+- [ ] A16 La lista se importa correctamente en al menos un reproductor IPTV independiente
+- [ ] A17 Se demuestra reproducción real de canales de prueba autorizados
+- [ ] A18 Pruebas automatizadas e integración ejecutadas y documentadas
+- [ ] A19 Sin dependencia de otro proyecto y sin modificar aplicaciones externas
+- [ ] A20 Sin defectos críticos ocultos ni capacidades declaradas sin evidencia
+
+### 15.1 Criterios de descubrimiento (v2)
+
+- [ ] **A-D1 Descubrimiento real** — descubre ≥ 1 fuente IPTV real con un **proveedor real permitido**, sin
+  `--input` y sin mock. Evidencia: proveedor, consulta, fecha, referencia pública, URL extraída y resultado
+  de detección. **`BLOQUEADO`** por ausencia de código y de proveedor real ejecutable. No se cierra con mocks,
+  ni con una lista aportada, ni exigiendo derechos de redistribución.
+- [ ] A-D2 Expande referencias hasta el límite y se detiene con motivo registrado
+- [ ] A-D3 Distingue y registra H1–H9 sin colapsarlos
+- [ ] A-D4 Respeta `robots.txt`/ToS y no evade controles
+- [ ] A-D5 Conserva procedencia y descartes redactados
+- [ ] A-D6 Solo exporta canales descubiertos con L5 bajo D5
+- [ ] **A-D7 Extracción real** — canales extraídos de una fuente descubierta parseable, con URL íntegra
+- [ ] **A-D8 Validación multimedia real** — L5 con avance sobre bytes de una fuente a la que el operador está
+  autorizado a acceder (no exige permiso de redistribución)
+- [ ] **A-D9 Derechos** — condiciones registradas; no se exporta sin permiso de redistribución
+
+**Independencia:** descubrimiento (A-D1), extracción (A-D7), validación (A-D8), reproductor (A16) y derechos
+(A-D9) son criterios separados. Un fallo en uno no se presenta como resultado de otro.
+
+**Definición de terminado:** una corrida real con fuentes autorizadas de distintos formatos identifica su
+estructura, completa el proceso y produce `ListaIPTV.m3u` válido, que se importa y reproduce en
+reproductores compatibles. Los formatos adicionales solo cuentan como entregables con pruebas propias.
+Cualquier limitación externa o física pendiente queda identificada; nunca se declara superada sin evidencia.
+
+## 16. Regla de resolución de inconvenientes (`R14`)
+
+No ocultar, saltar ni posponer un problema que comprometa el resultado:
+
+1. Detener la parte afectada del flujo.
+2. Reproducir el problema.
+3. Reunir logs y evidencia con secretos ocultos.
+4. Identificar causa raíz — sin cambios especulativos.
+5. Evaluar impacto en arquitectura, compatibilidad, seguridad y datos.
+6. Aplicar la corrección mínima y sólida.
+7. Añadir una prueba que reproduzca el fallo.
+8. Ejecutar pruebas afectadas y de regresión.
+9. Verificar que no se degrada otra capacidad.
+10. Documentar causa, solución y evidencia antes de continuar.
+
+Un bloqueo externo real (proveedor caído, credenciales inválidas, restricción del entorno) se identifica
+como tal: no se simula éxito ni se elimina en silencio la capacidad afectada. Una fase no se marca
+completada mientras existan defectos críticos o pruebas obligatorias fallidas.
+
+## 17. Independencia (`R15`)
+
+Proyecto completamente independiente: sin código, base de datos, configuración, procesos de build ni
+infraestructura de otra aplicación IPTV. Los reproductores externos se usan solo como herramientas de
+prueba del artefacto final, y esa validación no los convierte en parte del proyecto ni autoriza cambios
+en ellos.
+
+## 18. Herramientas del flujo de trabajo
+
+Disponibilidad verificada en esta máquina. Si alguna falta, se informa la limitación; no se simula.
+
+| Herramienta | Estado verificado | Regla de uso |
+|---|---|---|
+| **Context7** | Disponible (MCP). Consultas ejecutadas para D1–D4 | Consultar documentación oficial **antes** de adoptar una librería, API o protocolo; registrar la referencia en la decisión |
+| **Engram** | Disponible | Registrar decisiones, descubrimientos, restricciones y soluciones; recuperar contexto al reanudar |
+| **Codegraph** | CLI 1.6.7; sin `.codegraph/` (no hay código) | Indexar y consultar estructura/dependencias a partir de Fase 2, antes de refactorizar |
+| **GGA** | `gga v2.10.1` | Auditoría técnica de cambios revisables; obligatoria en la puerta de Fase 5 |
+
+Limitación registrada de esta fase: la búsqueda web devolvió **HTTP 402**, por lo que no se pudo verificar
+documentación externa sobre W3U (D8 queda bloqueado, no resuelto por conjetura).
+
+## 19. Cómo se trabaja en este repositorio
+
+- Leer este README y `SPEC.md` antes de planificar; `AGENTS.md` fija las reglas no negociables.
+- Implementar por módulos con pruebas antes de la integración; nunca arrastrar fallos conocidos.
+- Actualizar el estado del roadmap en este archivo al cerrar cada fase o hito, con la evidencia asociada.
+- Toda decisión nueva se registra en la tabla §13 con su requisito y su evidencia, y se archiva en Engram.
+
+### 19.1 Comandos reales
+
+| Uso | Comando |
+|---|---|
+| Compilar | `make build` (`CGO_ENABLED=0 go build -trimpath -o bin/iptvscan ./cmd/iptvscan`) |
+| Suite completa | `make test` (`CGO_ENABLED=0 go test ./...`) |
+| Un paquete | `CGO_ENABLED=0 go test ./internal/app/... -count=1` |
+| Una prueba | `CGO_ENABLED=0 go test ./internal/transport/... -run TestMaxRedirectsExactBoundary -count=1 -v` |
+| Vet + formato | `make lint` (`go vet` y `gofmt -l .` vacío) |
+| Cobertura | `make cover` |
+| Carreras | `make race` — **bloqueado por entorno** en `android/arm64`; ejecutar en `linux/amd64` con gcc |
+
+`make` no requiere instalación adicional: usa el `go` del `PATH` y `CGO_ENABLED=0` por defecto.
+
+### 19.2 Riesgos residuales conocidos de Fase 2
+
+- **`ffprobe` sin red (resuelto en Fase 2).** `ffprobe` recibe siempre una **ruta de archivo local** escrita por
+  nuestro transporte: nunca una URL ni cabeceras. `ProbeRequest` solo admite `File`, y cualquier entrada con
+  esquema (`http://`, `https://`, `file://`, `rtmp://`…) se rechaza antes de crear el proceso
+  (`probe.remote_input_rejected`). Así no puede conectarse a un destino interno, seguir redirecciones por su
+  cuenta ni pedir recursos secundarios de un manifiesto: la guarda SSRF, el tope de redirecciones y los
+  límites de bytes se aplican una sola vez, en nuestro cliente. Consecuencia: `ps` ya no expone URLs ni
+  cabeceras del canal.
+- **W3U sin soporte.** No hay especificación ni muestras verificables: queda como requisito pendiente (A4),
+  nunca como canal muerto.
+- **Integración real pendiente.** A5/A17 siguen abiertas por falta de fuente autorizada y A16 por falta de
+  reproductor independiente. Ningún mock cuenta como evidencia de aceptación, y un eje no se cierra con el
+  resultado de otro.
+
+### 19.3 Riesgos residuales conocidos de Fase 3
+
+- **Barrera `ffprobe` reforzada (corregido).** Además del rechazo por esquema, el archivo local se inspecciona
+  por contenido (`#EXTM3U`, `#EXT-X-`, `<?xml`, `<MPD`, BOM) y `ffprobe` corre con `-protocol_whitelist file`:
+  un manifiesto disfrazado de `.bin` no puede hacer que `ffprobe` haga red.
+- **Revalidación de estabilidad (corregido).** HLS/DASH ahora se revalidan re-pidiendo manifiesto y segmentos y
+  re-midiendo L5 sin volver a `ffprobe` (D3): fallo del recurso en la segunda ventana → `unstable`; sin
+  evidencia mínima por presupuesto → `indeterminate`; nunca se convierte un fallo en funcional (doc 02 §5).
+- **Cierre técnico de Fase 3 (corregido).** Tres defectos que figuraban como deuda BAJA se corrigieron con
+  regresiones deterministas:
+  - **Cabeceras entre orígenes.** Antes, `validator` reenviaba `ch.HTTP` a toda solicitud secundaria y
+    `transport.CheckRedirect` solo contaba saltos. Ahora `urlutil.Origin`/`SameOrigin` normalizan esquema,
+    host y puerto efectivo y `validator.headersFor` entrega cabeceras solo al mismo origen; `CheckRedirect`
+    compara cada destino con el **origen inicial** (no con el salto anterior) y sanea a una allowlist mínima,
+    de modo que una cadena A→B→C no reenvía credenciales a C aunque B y C compartan origen. Probado en dos
+    orígenes locales (`internal/e2e/crossorigin_test.go` y `internal/transport/origin_test.go`, incluido el
+    caso multi-salto): mismo origen recibe credenciales; variante, media playlist, segmento, `EXT-X-MAP`,
+    init/media DASH y redirección cross-origin no las reciben; los receptores registran las cabeceras
+    efectivamente recibidas.
+  - **Publicación tras cancelar.** `atomicfile.PublishContext` define el `rename` exitoso como punto de
+    commit. Antes del rename una cancelación elimina el temporal y devuelve el error de cancelación; después
+    del rename la publicación está confirmada y no se vuelve a consultar el contexto. Cubierto con barreras
+    deterministas (sin sleeps) para cancelar antes de escribir, durante la escritura, tras escribir, durante la
+    relectura, antes del rename, concurrente, publicación previa a cancelar y reintento.
+  - **`RandomHex`.** Devolvía la constante `"000000"` si `crypto/rand` fallaba. Ahora `RandomHex` devuelve
+    `(string, error)` y `RandomHexFrom(io.Reader, n)` usa `io.ReadFull`; `journal.New` propaga el fallo. Sin
+    fallback constante, sin `math/rand`, con pruebas de lectura normal, error, lectura corta, longitud inválida
+    e identificadores distintos. Los identificadores sin implicación de seguridad deben evitar esta función.
+- **Riesgo residual BAJO (cabeceras).** En una redirección cross-origin se conserva `User-Agent` (incluido uno
+  personalizado) como cabecera estándar no credencial; `Accept`/`Accept-Language` también sobreviven. Si un
+  despliegue codificara un secreto en un `User-Agent` personalizado, esa práctica quedaría fuera de la
+  política; no se detectó en el código ni en las pruebas. El resto de cabeceras se elimina.
+- **Carreras no medidas.** `make race` sigue bloqueado por `android/arm64`; no se aprueba sin ejecutarlo en
+  `linux/amd64`.
+- **Reproductor local ausente.** A16 no puede demostrarse sin `mpv`/`vlc`/`mediainfo`; A17 no puede demostrarse
+  sin fuente autorizada. Son dependencias distintas: un reproductor no sustituye una fuente ni al revés.
+
+#### Benchmarks reproducibles (Fase 3, ampliados en el cierre técnico)
+
+`CGO_ENABLED=0 go test ./internal/e2e/ -run '^$' -bench 'Benchmark(Parse|Verify)' -benchmem -benchtime=1s -count=3`
+
+Entorno medido: Go 1.27.4 `android/arm64`, Ubuntu 25.10 PRoot/Termux, 8 núcleos, ~7.3 GiB RAM con swap en
+uso, ~8.3 GB libres. `-count=3`; se reporta la mediana de las tres corridas. La varianza es alta por la
+presión de memoria/swap del entorno, así que los valores son de referencia local, no una meta contractual.
+
+| Benchmark | ns/op (mediana) | MB/s | B/op | allocs/op |
+|---|---:|---:|---:|---:|
+| `ParsePlaylistSizes/small` (100) | 1,213,423 | 9.15 | 194,920 | 612 |
+| `ParsePlaylistSizes/medium` (1000) | 10,947,500 | 10.59 | 1,491,819 | 6,016 |
+| `ParsePlaylistSizes/large` (5000) | 90,046,169 | 6.69 | 8,229,788 | 30,021 |
+| `VerifyOutputSizes/small` (100) | 1,123,603 | 9.89 | 194,920 | 612 |
+| `VerifyOutputSizes/medium` (1000) | 10,754,853 | 10.78 | 1,491,817 | 6,016 |
+| `VerifyOutputSizes/large` (5000) | 84,239,577 | 7.15 | 8,229,772 | 30,021 |
+| `ParsePlaylistParallel` (1000, por operación) | 9,738,673 | 11.91 | 1,491,828 | 6,016 |
+
+Las mediciones previas con `-benchtime=3x` (~38.8 ms/op) no son comparables: muy pocas iteraciones, caché
+caliente y sin presión de GC. No se optimizó nada: no hay evidencia que justifique cambiar `media_procs` ni el
+diseño. `BenchmarkParseLargePlaylist` y `BenchmarkVerifyOutput` se conservan sin cambios.

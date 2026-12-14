@@ -1,0 +1,22 @@
+# Binarios compilados (make build)
+/bin/
+
+# Historial de corridas del scanner (journal: run.json, events.jsonl, summary.json)
+/runs/
+
+# Artefacto de salida por defecto. Contiene URLs completas con credenciales y
+# tokens: nunca debe versionarse. No se excluye la carpeta `odd/` ni `docs/`.
+/ListaIPTV.m3u
+
+# Configuración local con credenciales (nunca la de ejemplo)
+/config.local.json
+
+# Índice local de CodeGraph (contiene rutas absolutas de la máquina)
+/.codegraph/
+
+# Temporales de compilación y pruebas
+*.test
+*.prof
+*.out
+coverage.txt
+coverage.html
