@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -44,10 +43,11 @@ func localGet(req contract.FetchRequest) (*contract.FetchResponse, error) {
 	if err != nil {
 		return nil, apperr.Wrap(contract.ClassFormat, "fetch", "file.unreadable", false, err)
 	}
-	max := req.MaxBytes
-	if max <= 0 {
-		max = 32 << 20
+	if req.MaxBytes <= 0 {
+		return nil, apperr.New(contract.ClassInternal, "fetch", "limit.missing", false,
+			"lectura local sin tope de bytes")
 	}
+	max := req.MaxBytes
 	return &contract.FetchResponse{
 		Status:   200,
 		Header:   http.Header{},
@@ -75,10 +75,9 @@ func (p prefetchedFetcher) Get(context.Context, contract.FetchRequest) (*contrac
 	}, nil
 }
 
-// sniffBytes acota la lectura inicial de detección y la evidencia de L3 de un
-// stream directo. Un stream en vivo nunca termina: leer channel_bytes completos
-// bloquearía la validación hasta agotar el presupuesto de red (CRÍTICO-2).
-const sniffBytes int64 = 32 << 10
+// sniffBytes es el default documentado de limits.sniff_bytes; la ruta de
+// producción usa siempre el valor validado de la configuración.
+const sniffBytes int64 = config.DefaultSniffBytes
 
 type validator struct {
 	cfg    config.Config
@@ -159,7 +158,11 @@ func (v *validator) inspect(ctx context.Context, ch *contract.Channel, ev *[]con
 	if rt := v.cfg.Transport.ReadTimeout.Std(); rt > 0 {
 		sniffCtx, cancelSniff = context.WithTimeout(ctx, rt)
 	}
-	data, hdr, final, attempts, err := v.getSniff(sniffCtx, ch.URL, ch, sniffBytes)
+	sniffLimit := v.cfg.Limits.SniffBytes
+	if sniffLimit <= 0 {
+		sniffLimit = sniffBytes
+	}
+	data, hdr, final, attempts, err := v.getSniff(sniffCtx, ch.URL, ch, sniffLimit)
 	cancelSniff()
 	if err != nil {
 		add(contract.LevelTransport, false, "net.fail", err.Code)
@@ -186,7 +189,7 @@ func (v *validator) inspect(ctx context.Context, ch *contract.Channel, ev *[]con
 			"XMLTV es guía, no canal"), attempts, revPlan{}
 	case contract.KindHLSMaster, contract.KindHLSMedia, contract.KindDASHManifest:
 		// Un manifiesto truncado por el sniff se relee completo con su propio límite.
-		if int64(len(data)) >= sniffBytes {
+		if int64(len(data)) >= sniffLimit {
 			full, fhdr, ffinal, again, ferr := v.get(ctx, ch.URL, ch, v.cfg.Limits.ManifestBytes)
 			attempts += again
 			if ferr != nil {
@@ -388,14 +391,22 @@ func (v *validator) inspectDASH(ctx context.Context, ch *contract.Channel, ev *[
 func (v *validator) inspectDirect(ctx context.Context, ch *contract.Channel, ev *[]contract.Evidence, warns *[]contract.Warning,
 	add func(contract.Level, bool, string, string), final string, data []byte, progress func()) *contract.Error {
 	add(contract.LevelStructure, true, "structure.container", "")
-	if len(data) < 2048 && !urlutil.IsLocalPath(ch.URL) {
+	// Una sola decisión L3 coherente por canal: la muestra corta se registra como
+	// short_read y nunca junto a un resources.read verdadero. En local, una muestra
+	// corta no se entrega a L4 (no hay más bytes que leer); en remoto el prefijo ya
+	// leído se conserva como evidencia de sondeo, sin volver a emitir L3.
+	minSample := v.cfg.Limits.DirectMinSampleBytes
+	if minSample <= 0 {
+		minSample = config.DefaultDirectMinSampleBytes
+	}
+	short := int64(len(data)) < minSample
+	if short {
 		add(contract.LevelResources, false, "resources.short_read", "")
 	} else {
 		add(contract.LevelResources, true, "resources.read", "")
 	}
 	progress()
-	if _, err := os.Stat(ch.URL); err == nil && len(data) < 2048 {
-		add(contract.LevelResources, false, "resources.short_read", "")
+	if short && urlutil.IsLocalPath(ch.URL) {
 		return nil
 	}
 
@@ -520,11 +531,12 @@ func (v *validator) l4Media(ctx context.Context, ch *contract.Channel, md hls.Me
 	return v.l4Bytes(ctx, buf, ev)
 }
 
-// probePrefixBytes es el máximo de bytes locales que se entregan a L4 para un stream
-// directo remoto. Cubre PAT/PMT de MPEG-TS, el moov de fMP4 y MP4 con faststart; no
-// intenta descargar el medio completo. Un contenedor mayor sin pistas en el prefijo
-// queda como evidencia insuficiente, nunca como format_error.
-const probePrefixBytes = 256 << 10
+// probePrefixBytes es el default documentado de limits.probe_prefix_bytes: el
+// máximo de bytes locales que se entregan a L4 para un stream directo remoto. Cubre
+// PAT/PMT de MPEG-TS, el moov de fMP4 y MP4 con faststart; no intenta descargar el
+// medio completo. Un contenedor mayor sin pistas en el prefijo queda como evidencia
+// insuficiente, nunca como format_error.
+const probePrefixBytes = config.DefaultProbePrefixBytes
 
 // l4Direct obtiene la entrada de L4 para un stream directo. Devuelve también si el
 // prefijo quedó truncado, para no confundir "no hay pistas en lo leído" con "formato
@@ -535,7 +547,11 @@ func (v *validator) l4Direct(ctx context.Context, ch *contract.Channel, final st
 		tracks, perr := v.l4File(ctx, final, ev)
 		return tracks, perr, false
 	}
-	prefix, _, err := v.getPrefix(ctx, final, ch, probePrefixBytes)
+	prefixLimit := v.cfg.Limits.ProbePrefixBytes
+	if prefixLimit <= 0 {
+		prefixLimit = probePrefixBytes
+	}
+	prefix, _, err := v.getPrefix(ctx, final, ch, prefixLimit)
 	if err != nil {
 		*ev = append(*ev, contract.Evidence{Level: contract.LevelProbe, OK: false, Code: "probe.no_input", Detail: ceCode(err)})
 		return 0, nil, false
@@ -548,7 +564,7 @@ func (v *validator) l4Direct(ctx context.Context, ch *contract.Channel, final st
 		return 0, nil, false
 	}
 	tracks, perr := v.l4Bytes(ctx, prefix, ev)
-	return tracks, perr, int64(len(prefix)) >= probePrefixBytes
+	return tracks, perr, int64(len(prefix)) >= prefixLimit
 }
 
 // getPrefix lee hasta max bytes y tolera el truncamiento: un stream en vivo es
@@ -658,12 +674,17 @@ func (v *validator) l5Bytes(ctx context.Context, data []byte, window time.Durati
 
 // measureBytes ejecuta el lector de avance sobre un buffer local (nunca ffprobe).
 func (v *validator) measureBytes(ctx context.Context, data []byte, window time.Duration) (contract.Advance, []contract.Warning, error) {
+	slack := v.cfg.Validation.MeasureSlack.Std()
+	if slack <= 0 {
+		slack = config.DefaultMeasureSlack.Std()
+	}
+	timeout := window + slack
 	reader := media.NewAdvanceReader(media.Settings{
-		Fetcher: prefetchedFetcher{data: data}, Timeout: window + time.Second,
+		Fetcher: prefetchedFetcher{data: data}, Timeout: timeout,
 		MaxUnits: v.cfg.Validation.AdvanceMinUnits, MaxMediaSpan: window,
 	})
 	return reader.Measure(ctx, contract.Channel{URL: "prefetch://local"},
-		contract.Budget{MaxDuration: window + time.Second, MaxBytes: int64(len(data))})
+		contract.Budget{MaxDuration: timeout, MaxBytes: int64(len(data))})
 }
 
 func (v *validator) recordAdvance(adv contract.Advance, window time.Duration, ev *[]contract.Evidence, warns *[]contract.Warning) {
@@ -873,8 +894,12 @@ func (v *validator) fetchManifestSegments(ctx context.Context, ch *contract.Chan
 	buf := prefix
 	var acc time.Duration
 	count := 0
+	maxSegs := v.cfg.Limits.MaxManifestSegments
+	if maxSegs <= 0 {
+		maxSegs = config.DefaultMaxManifestSegments
+	}
 	for _, s := range segs {
-		if count >= 10 || (count >= 2 && acc >= window) {
+		if count >= maxSegs || (count >= 2 && acc >= window) {
 			break
 		}
 		b, _, _, _, err := v.get(ctx, s.URI, ch, v.cfg.Limits.SegmentBytes)
@@ -1061,5 +1086,3 @@ func head(data []byte) []byte {
 	}
 	return data
 }
-
-var _ = filepath.Base

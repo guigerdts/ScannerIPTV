@@ -16,6 +16,19 @@ func TestDefaultsAreValid(t *testing.T) {
 	}
 }
 
+func TestCloneCopiesDiscoverySlices(t *testing.T) {
+	c := Default()
+	clone := c.Clone()
+	clone.Discovery.Providers[0] = "mutado"
+	clone.Discovery.Seeds = append(clone.Discovery.Seeds, "semilla")
+	clone.Discovery.AllowedSchemes[0] = "ftp"
+	clone.Discovery.AllowedContentTypes[0] = "x/y"
+	if c.Discovery.Providers[0] == "mutado" || len(c.Discovery.Seeds) != 0 ||
+		c.Discovery.AllowedSchemes[0] == "ftp" || c.Discovery.AllowedContentTypes[0] == "x/y" {
+		t.Fatalf("Clone compartió slices de Discovery: %#v", c.Discovery)
+	}
+}
+
 func TestParseRejectsUnknownAndBadTypes(t *testing.T) {
 	if _, err := Parse(strings.NewReader(`{"jobs":{"workers":8},"extra":1}`)); err == nil || !strings.Contains(err.Error(), "unknown field") {
 		t.Fatalf("clave desconocida: %v", err)
@@ -59,6 +72,11 @@ func TestValidationTable(t *testing.T) {
 		{"queue", func(c *Config) { c.Jobs.Queue = 0 }, "jobs.queue"},
 		{"segment > channel", func(c *Config) { c.Limits.SegmentBytes = 1 << 30 }, "limits.segment_bytes"},
 		{"channel < manifest", func(c *Config) { c.Limits.ChannelBytes = 1 }, "limits.channel_bytes"},
+		{"sniff", func(c *Config) { c.Limits.SniffBytes = 0 }, "limits.sniff_bytes"},
+		{"probe_prefix", func(c *Config) { c.Limits.ProbePrefixBytes = 0 }, "limits.probe_prefix_bytes"},
+		{"direct_sample", func(c *Config) { c.Limits.DirectMinSampleBytes = 0 }, "limits.direct_min_sample_bytes"},
+		{"manifest_segments", func(c *Config) { c.Limits.MaxManifestSegments = 0 }, "limits.max_manifest_segments"},
+		{"measure_slack", func(c *Config) { c.Validation.MeasureSlack = 0 }, "validate.measure_slack"},
 		{"advance_window", func(c *Config) { c.Validation.AdvanceWindow = Duration(500 * time.Millisecond) }, "validate.advance_window"},
 		{"advance_max", func(c *Config) { c.Validation.AdvanceWindowMax = Duration(time.Second) }, "validate.advance_window_max"},
 		{"min_media", func(c *Config) { c.Validation.AdvanceMinMedia = Duration(3 * time.Second) }, "validate.advance_min_media"},

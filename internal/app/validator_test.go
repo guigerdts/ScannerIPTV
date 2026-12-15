@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -229,6 +230,150 @@ func (s *spyProber) Probe(_ context.Context, req contract.ProbeRequest, _ contra
 	return contract.ProbeResult{Level: contract.LevelProbe, Tracks: []contract.Track{{Type: "video", Codec: "h264"}}}, nil
 }
 
+// G-6: inspectDirect debe registrar una sola decisión L3 coherente. Antes, un archivo
+// local corto emitía resources.read OK y además resources.short_read falso.
+func TestInspectDirectSingleL3DecisionLocalShort(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "corto.ts")
+	if err := os.WriteFile(path, []byte("corto"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	spy := &spyProber{ok: true}
+	v := newValidator(cfg, routerFetcher{remote: testTransport(cfg)})
+	v.prober = spy
+
+	var ev []contract.Evidence
+	add := func(l contract.Level, ok bool, code, detail string) {
+		ev = append(ev, contract.Evidence{Level: l, OK: ok, Code: code, Detail: detail})
+	}
+	ch := contract.Channel{URL: path}
+	if err := v.inspectDirect(context.Background(), &ch, &ev, new([]contract.Warning), add,
+		path, []byte("corto"), func() {}); err != nil {
+		t.Fatalf("inspectDirect: %v", err)
+	}
+	n := 0
+	for _, e := range ev {
+		if e.Level != contract.LevelResources {
+			continue
+		}
+		n++
+		if e.Code != "resources.short_read" || e.OK {
+			t.Fatalf("decisión L3 incoherente: %+v", e)
+		}
+	}
+	if n != 1 {
+		t.Fatalf("evidencia L3: %d entradas, %+v", n, ev)
+	}
+	if len(spy.got) != 0 {
+		t.Fatalf("un archivo local corto no debe invocar L4: %v", spy.got)
+	}
+}
+
+// El umbral de muestra mínima de L3 sale de la configuración, no de un literal.
+func TestInspectDirectUsesConfiguredMinSampleBytes(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "muestra.ts")
+	data := make([]byte, 3000)
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.Limits.DirectMinSampleBytes = 4096
+	v := newValidator(cfg, routerFetcher{remote: testTransport(cfg)})
+	v.prober = &spyProber{ok: true}
+
+	var ev []contract.Evidence
+	add := func(l contract.Level, ok bool, code, detail string) {
+		ev = append(ev, contract.Evidence{Level: l, OK: ok, Code: code, Detail: detail})
+	}
+	ch := contract.Channel{URL: path}
+	if err := v.inspectDirect(context.Background(), &ch, &ev, new([]contract.Warning), add,
+		path, data, func() {}); err != nil {
+		t.Fatalf("inspectDirect: %v", err)
+	}
+	found := false
+	for _, e := range ev {
+		if e.Level == contract.LevelResources && e.Code == "resources.short_read" && !e.OK {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("3000 bytes con umbral configurado 4096 debe ser short_read: %+v", ev)
+	}
+}
+
+// G-6 (remoto): también una sola decisión L3 (short_read) sin resources.read OK; el
+// prefijo ya leído se conserva como evidencia de sondeo L4.
+func TestInspectDirectSingleL3DecisionRemoteShort(t *testing.T) {
+	var b strings.Builder
+	b.Write(tsPTS(0x100, 0))
+	b.Write(tsPTS(0x100, 90000))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "video/mp2t")
+		_, _ = w.Write([]byte(b.String()))
+	}))
+	defer srv.Close()
+
+	cfg := config.Default()
+	cfg.Transport.AllowLoopback = true
+	spy := &spyProber{ok: true}
+	v := newValidator(cfg, routerFetcher{remote: testTransport(cfg)})
+	v.prober = spy
+
+	var ev []contract.Evidence
+	add := func(l contract.Level, ok bool, code, detail string) {
+		ev = append(ev, contract.Evidence{Level: l, OK: ok, Code: code, Detail: detail})
+	}
+	ch := contract.Channel{URL: srv.URL + "/live.ts"}
+	if err := v.inspectDirect(context.Background(), &ch, &ev, new([]contract.Warning), add,
+		srv.URL+"/live.ts", []byte(b.String()), func() {}); err != nil {
+		t.Fatalf("inspectDirect: %v", err)
+	}
+	n := 0
+	for _, e := range ev {
+		if e.Level != contract.LevelResources {
+			continue
+		}
+		n++
+		if e.Code != "resources.short_read" || e.OK {
+			t.Fatalf("decisión L3 incoherente: %+v", e)
+		}
+	}
+	if n != 1 {
+		t.Fatalf("evidencia L3: %d entradas, %+v", n, ev)
+	}
+	if len(spy.got) != 1 {
+		t.Fatalf("el prefijo remoto corto debe conservarse para L4: %v", spy.got)
+	}
+}
+
+// G-7: el temporal de L4 respeta TMPDIR y se elimina siempre al terminar.
+func TestL4BytesTempRespectsTMPDIRAndCleans(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	cfg := config.Default()
+	spy := &spyProber{ok: true}
+	v := newValidator(cfg, routerFetcher{remote: testTransport(cfg)})
+	v.prober = spy
+
+	var ev []contract.Evidence
+	v.l4Bytes(context.Background(), []byte("datos"), &ev)
+	if len(spy.got) != 1 {
+		t.Fatalf("invocaciones L4: %d", len(spy.got))
+	}
+	if filepath.Dir(spy.got[0]) != tmp {
+		t.Fatalf("temporal fuera de TMPDIR: %q (TMPDIR=%q)", spy.got[0], tmp)
+	}
+	left, err := filepath.Glob(filepath.Join(tmp, "iptvscan-l4-*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(left) != 0 {
+		t.Fatalf("temporal L4 residual: %v", left)
+	}
+}
+
 // Barrera SSRF verificada desde el validador: L4 recibe siempre un archivo local y
 // nunca una URL, ni para streams directos (doc 02 §4, refinamiento de Fase 2).
 func TestL4ReceivesLocalFileOnly(t *testing.T) {
@@ -366,5 +511,30 @@ func TestInspectDASHRecordsSegmentResourceEvidence(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("no se registró la evidencia resources.segment: %+v", ev)
+	}
+}
+
+// G-1: localGet ya no inventa un tope de 32 MiB; sin límite explícito falla cerrado.
+func TestLocalGetRejectsMissingLimit(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "a.bin")
+	if err := os.WriteFile(path, []byte("datos"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := localGet(contract.FetchRequest{URL: path, MaxBytes: 0})
+	if err == nil {
+		t.Fatal("localGet sin MaxBytes debe fallar")
+	}
+	ce := apperr.AsError(err)
+	if ce == nil || ce.Code != "limit.missing" {
+		t.Fatalf("error = %#v", err)
+	}
+	resp, err := localGet(contract.FetchRequest{URL: path, MaxBytes: 3})
+	if err != nil {
+		t.Fatalf("con tope explícito: %v", err)
+	}
+	data, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if string(data) != "dat" {
+		t.Fatalf("lectura acotada = %q", data)
 	}
 }

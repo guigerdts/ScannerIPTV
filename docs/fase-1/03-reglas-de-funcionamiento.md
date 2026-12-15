@@ -48,6 +48,10 @@ Reglas generales:
 | `limits.channel_bytes` | int64 | `25165824` (24 MiB) | `≥ limits.manifest_bytes` | error |
 | `limits.max_entries` | int | `200000` | `> 0` | error |
 | `limits.probe_output_bytes` | int64 | `262144` (256 KiB) | `> 0` | error |
+| `limits.sniff_bytes` | int64 | `32768` (32 KiB) | `> 0` | error |
+| `limits.probe_prefix_bytes` | int64 | `262144` (256 KiB) | `> 0` | error |
+| `limits.direct_min_sample_bytes` | int64 | `2048` (2 KiB) | `> 0` | error |
+| `limits.max_manifest_segments` | int | `10` | `> 0` | error |
 | `validate.advance_window` | duración | `2s` | `1s–15s` | error |
 | `validate.advance_window_max` | duración | `20s` | `≥ validate.advance_window` | error |
 | `validate.advance_min_media` | duración | `1s` | `> 0` y `≤ validate.advance_window` | error |
@@ -55,6 +59,7 @@ Reglas generales:
 | `validate.stability_window` | duración | `10s` | `≥ validate.advance_window` | error |
 | `validate.min_tracks` | int | `1` | `1–8` | error |
 | `validate.decode_error_ratio` | float | `0.05` | `0 ≤ x ≤ 1` | error |
+| `validate.measure_slack` | duración | `1s` | `> 0` | error |
 | `export.include_warnings` | bool | `false` | `--strict` lo fuerza a `false` | error de tipo |
 | `export.output` | string | `"ListaIPTV.m3u"` | no vacío; ruta escribible | error |
 | `journal.dir` | string | `"runs"` | no vacío; ruta escribible | error |
@@ -87,10 +92,12 @@ como valor medido.
   "retry":    { "max_attempts": 3, "base": "500ms", "cap": "8s", "total_timeout": "60s", "seed": 0 },
   "jobs":     { "workers": 8, "per_host": 2, "queue": 32, "stall_timeout": "15s", "media_procs": 2 },
   "limits":   { "manifest_bytes": 8388608, "segment_bytes": 4194304,
-                 "channel_bytes": 25165824, "max_entries": 200000, "probe_output_bytes": 262144 },
+                 "channel_bytes": 25165824, "max_entries": 200000, "probe_output_bytes": 262144,
+                 "sniff_bytes": 32768, "probe_prefix_bytes": 262144,
+                 "direct_min_sample_bytes": 2048, "max_manifest_segments": 10 },
   "validate": { "advance_window": "2s", "advance_window_max": "20s", "advance_min_media": "1s",
                  "advance_min_units": 2, "stability_window": "10s",
-                 "min_tracks": 1, "decode_error_ratio": 0.05 },
+                 "min_tracks": 1, "decode_error_ratio": 0.05, "measure_slack": "1s" },
   "export":   { "include_warnings": false, "output": "ListaIPTV.m3u" },
   "journal":  { "dir": "runs", "keep_runs": 5, "state": false },
   "ffprobe":  { "path": "ffprobe" }

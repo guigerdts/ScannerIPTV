@@ -89,7 +89,28 @@ type Limits struct {
 	ChannelBytes     int64 `json:"channel_bytes"`
 	MaxEntries       int   `json:"max_entries"`
 	ProbeOutputBytes int64 `json:"probe_output_bytes"`
+	// SniffBytes acota la lectura inicial de detección y la muestra L3 de un stream
+	// directo (default 32 KiB). Un stream en vivo nunca termina: leer channel_bytes
+	// completos bloquearía la validación hasta agotar el presupuesto de red.
+	SniffBytes int64 `json:"sniff_bytes"`
+	// ProbePrefixBytes es el máximo de bytes locales que se entregan a L4 para un
+	// stream directo remoto (default 256 KiB).
+	ProbePrefixBytes int64 `json:"probe_prefix_bytes"`
+	// DirectMinSampleBytes es la muestra mínima de un stream directo para considerarla
+	// completa en L3 (default 2 KiB).
+	DirectMinSampleBytes int64 `json:"direct_min_sample_bytes"`
+	// MaxManifestSegments es el máximo de segmentos que se piden en la segunda ventana
+	// de estabilidad de un manifiesto (default 10).
+	MaxManifestSegments int `json:"max_manifest_segments"`
 }
+
+// Defaults documentados de los límites de sondeo.
+const (
+	DefaultSniffBytes           int64 = 32 << 10
+	DefaultProbePrefixBytes     int64 = 256 << 10
+	DefaultDirectMinSampleBytes int64 = 2048
+	DefaultMaxManifestSegments  int   = 10
+)
 
 type Validation struct {
 	AdvanceWindow    Duration `json:"advance_window"`
@@ -99,7 +120,13 @@ type Validation struct {
 	StabilityWindow  Duration `json:"stability_window"`
 	MinTracks        int      `json:"min_tracks"`
 	DecodeErrorRatio float64  `json:"decode_error_ratio"`
+	// MeasureSlack es el margen añadido a la ventana de avance al medir sobre un
+	// buffer local prefetcheado (default 1s).
+	MeasureSlack Duration `json:"measure_slack"`
 }
+
+// DefaultMeasureSlack es el margen documentado para la medición local de L5.
+const DefaultMeasureSlack Duration = Duration(time.Second)
 
 type Export struct {
 	IncludeWarnings bool   `json:"include_warnings"`
@@ -144,11 +171,15 @@ func Default() Config {
 			MediaProcs:   2,
 		},
 		Limits: Limits{
-			ManifestBytes:    8 << 20,
-			SegmentBytes:     4 << 20,
-			ChannelBytes:     24 << 20,
-			MaxEntries:       200000,
-			ProbeOutputBytes: 256 << 10,
+			ManifestBytes:        8 << 20,
+			SegmentBytes:         4 << 20,
+			ChannelBytes:         24 << 20,
+			MaxEntries:           200000,
+			ProbeOutputBytes:     256 << 10,
+			SniffBytes:           DefaultSniffBytes,
+			ProbePrefixBytes:     DefaultProbePrefixBytes,
+			DirectMinSampleBytes: DefaultDirectMinSampleBytes,
+			MaxManifestSegments:  DefaultMaxManifestSegments,
 		},
 		Validation: Validation{
 			AdvanceWindow:    Duration(2 * time.Second),
@@ -158,6 +189,7 @@ func Default() Config {
 			StabilityWindow:  Duration(10 * time.Second),
 			MinTracks:        1,
 			DecodeErrorRatio: 0.05,
+			MeasureSlack:     DefaultMeasureSlack,
 		},
 		Export:    Export{IncludeWarnings: false, Output: "ListaIPTV.m3u"},
 		Journal:   Journal{Dir: "runs", KeepRuns: 5, State: false},
@@ -289,6 +321,18 @@ func (c Config) Validate() error {
 	if c.Limits.ProbeOutputBytes <= 0 {
 		return fail("limits", "probe_output_bytes", c.Limits.ProbeOutputBytes, "debe ser > 0")
 	}
+	if c.Limits.SniffBytes <= 0 {
+		return fail("limits", "sniff_bytes", c.Limits.SniffBytes, "debe ser > 0")
+	}
+	if c.Limits.ProbePrefixBytes <= 0 {
+		return fail("limits", "probe_prefix_bytes", c.Limits.ProbePrefixBytes, "debe ser > 0")
+	}
+	if c.Limits.DirectMinSampleBytes <= 0 {
+		return fail("limits", "direct_min_sample_bytes", c.Limits.DirectMinSampleBytes, "debe ser > 0")
+	}
+	if c.Limits.MaxManifestSegments <= 0 {
+		return fail("limits", "max_manifest_segments", c.Limits.MaxManifestSegments, "debe ser > 0")
+	}
 	aw, awm := d(c.Validation.AdvanceWindow), d(c.Validation.AdvanceWindowMax)
 	if aw < time.Second || aw > 15*time.Second {
 		return fail("validate", "advance_window", aw, "rango 1s–15s")
@@ -311,6 +355,9 @@ func (c Config) Validate() error {
 	if c.Validation.DecodeErrorRatio < 0 || c.Validation.DecodeErrorRatio > 1 {
 		return fail("validate", "decode_error_ratio", c.Validation.DecodeErrorRatio, "rango 0–1")
 	}
+	if err := pos("validate", "measure_slack", d(c.Validation.MeasureSlack)); err != nil {
+		return err
+	}
 	if strings.TrimSpace(c.Export.Output) == "" {
 		return fail("export", "output", c.Export.Output, "no puede estar vacío")
 	}
@@ -329,5 +376,13 @@ func (c Config) Validate() error {
 	return nil
 }
 
-// Clone devuelve una copia independiente (la configuración es de valores).
-func (c Config) Clone() Config { return c }
+// Clone devuelve una copia independiente. Discovery contiene slices y debe copiarse
+// en profundidad para que mutar el clon no altere el original.
+func (c Config) Clone() Config {
+	out := c
+	out.Discovery.Providers = append([]string(nil), c.Discovery.Providers...)
+	out.Discovery.Seeds = append([]string(nil), c.Discovery.Seeds...)
+	out.Discovery.AllowedSchemes = append([]string(nil), c.Discovery.AllowedSchemes...)
+	out.Discovery.AllowedContentTypes = append([]string(nil), c.Discovery.AllowedContentTypes...)
+	return out
+}
