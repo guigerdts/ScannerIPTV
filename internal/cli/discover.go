@@ -1,0 +1,280 @@
+package cli
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+
+	"scanneriptv/internal/app"
+	"scanneriptv/internal/atomicfile"
+	"scanneriptv/internal/config"
+	"scanneriptv/internal/contract"
+	"scanneriptv/internal/discovery"
+)
+
+// discoverDeps agrupa las dependencias inyectables de `discover`. El factory de
+// proveedores existe para que las pruebas no dependan de la red externa; en
+// producción construye los proveedores declarados por la configuración.
+type discoverDeps struct {
+	providers func(config.Discovery, []string) ([]discovery.Provider, error)
+}
+
+// runDiscover es el punto de entrada del subcomando dentro de Run.
+func runDiscover(args []string, stdin io.Reader, stderr io.Writer) int {
+	return runDiscoverWith(args, stdin, stderr, discoverDeps{providers: newDiscoverProviders})
+}
+
+// newDiscoverProviders construye los proveedores declarados. GitHub y GitLab usan
+// sus APIs públicas sin credenciales ni scraping: no hay ningún secreto que leer ni
+// pasar por flag.
+func newDiscoverProviders(_ config.Discovery, ids []string) ([]discovery.Provider, error) {
+	out := make([]discovery.Provider, 0, len(ids))
+	for _, id := range ids {
+		switch id {
+		case "github":
+			out = append(out, discovery.NewGitHub(discovery.GitHubOptions{
+				UserAgent: "iptvscan/" + version(),
+			}))
+		case "gitlab":
+			out = append(out, discovery.NewGitLab(discovery.GitLabOptions{
+				UserAgent: "iptvscan/" + version(),
+			}))
+		default:
+			return nil, fmt.Errorf("proveedor no declarado %q", id)
+		}
+	}
+	return out, nil
+}
+
+// runDiscoverWith ejecuta `discover` con dependencias inyectables. Aplica la
+// precedencia de cuatro niveles solo al grupo discovery: flag > entorno
+// IPTVSCAN_DISCOVERY_* > archivo > default. Los demás subcomandos no pasan por aquí.
+func runDiscoverWith(args []string, stdin io.Reader, stderr io.Writer, deps discoverDeps) int {
+	if stderr == nil {
+		stderr = os.Stderr
+	}
+	_ = stdin
+	fs := flag.NewFlagSet("discover", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	var providersFlag multiString
+	var providerFlag multiString
+	cfgPath := fs.String("config", "", "archivo JSON de configuración")
+	out := fs.String("out", "", "archivo JSON del informe (default: <state_dir>/<run_id>/report.json)")
+	reportPathFlag := fs.String("report", "", "alias de --out para el informe JSON")
+	exportPath := fs.String("export", "", "archivo M3U de salida (default: export.output de la configuración)")
+	dryRun := fs.Bool("dry-run", false, "solo describir las consultas previstas; no consulta, no descarga, no escribe")
+	resume := fs.String("resume", "", "reanudar la corrida con este run_id en state_dir")
+	includeWarn := fs.Bool("include-warnings", false, "exportar también FUNCIONAL CON ADVERTENCIAS")
+	strict := fs.Bool("strict", false, "exportar solo FUNCIONAL (incompatible con --include-warnings)")
+	fs.Var(&providersFlag, "providers", "proveedores a consultar, separados por comas o repetibles (anula el archivo)")
+	fs.Var(&providerFlag, "provider", "proveedor a consultar (repetible; alias de --providers)")
+	if err := fs.Parse(args); err != nil {
+		return ExitUsage
+	}
+	if fs.NArg() > 0 {
+		fmt.Fprintf(stderr, "error: argumentos posicionales no admitidos: %v\n", fs.Args())
+		return ExitUsage
+	}
+	if *strict && *includeWarn {
+		fmt.Fprintln(stderr, "error: --include-warnings y --strict son incompatibles")
+		return ExitUsage
+	}
+
+	cfg := config.Default()
+	if *cfgPath != "" {
+		loaded, err := config.Load(*cfgPath)
+		if err != nil {
+			fmt.Fprintf(stderr, "error de configuración: %v\n", err)
+			return ExitUsage
+		}
+		cfg = loaded
+	}
+	if err := config.ApplyDiscoveryEnv(&cfg, os.LookupEnv); err != nil {
+		fmt.Fprintf(stderr, "error de configuración: %v\n", err)
+		return ExitUsage
+	}
+	if len(providersFlag) > 0 {
+		cfg.Discovery.Providers = splitFlagList(providersFlag)
+	}
+	if len(providerFlag) > 0 {
+		cfg.Discovery.Providers = splitFlagList(providerFlag)
+	}
+	if err := cfg.Validate(); err != nil {
+		fmt.Fprintf(stderr, "error de configuración: %v\n", err)
+		return ExitUsage
+	}
+
+	if deps.providers == nil {
+		fmt.Fprintln(stderr, "error: no hay factory de proveedores")
+		return ExitUsage
+	}
+	providers, err := deps.providers(cfg.Discovery, cfg.Discovery.Providers)
+	if err != nil {
+		fmt.Fprintf(stderr, "error de configuración: %v\n", err)
+		return ExitUsage
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	var channels []contract.Channel
+	report, runErr := discovery.Run(ctx, discovery.RunOptions{
+		Settings:  runSettingsFrom(cfg.Discovery),
+		Providers: providers,
+		Seeds:     cfg.Discovery.Seeds,
+		StateDir:  cfg.Discovery.StateDir,
+		RunID:     *resume,
+		Resume:    *resume != "",
+		DryRun:    *dryRun,
+		OnSource: func(_ discovery.DiscoveredSource, chans []contract.Channel) {
+			channels = append(channels, chans...)
+		},
+	})
+	if ctx.Err() != nil {
+		return ExitCancelled
+	}
+
+	if *dryRun {
+		data, err := discovery.MarshalReport(report)
+		if err != nil {
+			fmt.Fprintf(stderr, "error: serializar informe: %v\n", err)
+			return ExitNoArtifact
+		}
+		// Dry-run: el informe es la única salida, sin archivos ni red.
+		_, _ = stderr.Write(data)
+		if runErr != nil {
+			return ExitNoArtifact
+		}
+		return ExitOK
+	}
+
+	reportPath := *out
+	if reportPath == "" {
+		reportPath = *reportPathFlag
+	}
+	if reportPath == "" {
+		reportPath = filepath.Join(cfg.Discovery.StateDir, report.RunID, "report.json")
+	}
+	if err := publishReport(reportPath, report); err != nil {
+		fmt.Fprintf(stderr, "error: publicar informe: %v\n", err)
+		return ExitNoArtifact
+	}
+	fmt.Fprintf(stderr,
+		"descubrimiento: %d proveedores, %d consultas, %d candidatos, %d documentos, %d fuentes, %d canales → %s\n",
+		report.Totals.Providers, report.Totals.Queries, report.Totals.Candidates,
+		report.Totals.Documents, report.Totals.Sources, report.Totals.Channels, reportPath)
+
+	if runErr != nil {
+		fmt.Fprintf(stderr, "error: %v\n", runErr)
+		return ExitNoArtifact
+	}
+
+	// Sin canales no hay nada que validar ni exportar: el descubrimiento informa y
+	// termina en 0 (cero candidatos es un resultado válido, no un fallo).
+	if len(channels) == 0 && *exportPath == "" {
+		return ExitOK
+	}
+	outFile := *exportPath
+	if outFile == "" {
+		outFile = cfg.Export.Output
+	}
+	code, vrep := app.Run(ctx, app.Options{
+		Config:      cfg,
+		Channels:    channels,
+		IncludeWarn: *includeWarn,
+		Strict:      *strict,
+		Output:      outFile,
+		Version:     version(),
+		Command:     []string{"discover"},
+		Stderr:      stderr,
+	})
+	if ctx.Err() != nil {
+		return ExitCancelled
+	}
+	fmt.Fprintf(stderr, "validación: %d canales, %d exportables\n", vrep.Entries, vrep.Exportable)
+	return code
+}
+
+func publishReport(path string, report discovery.RunReport) error {
+	data, err := discovery.MarshalReport(report)
+	if err != nil {
+		return err
+	}
+	return atomicfile.Publish(path, func(w io.Writer) error {
+		_, err := w.Write(data)
+		return err
+	}, func(b []byte) error {
+		if len(b) == 0 {
+			return fmt.Errorf("informe vacío")
+		}
+		return nil
+	})
+}
+
+func runSettingsFrom(d config.Discovery) discovery.RunSettings {
+	return discovery.RunSettings{
+		MaxCandidates:           d.MaxCandidates,
+		MaxDepth:                d.MaxDepth,
+		MaxDocuments:            d.MaxDocuments,
+		MaxDocumentsPerProvider: d.MaxDocumentsPerProvider,
+		MaxDocumentsPerDomain:   d.MaxDocumentsPerDomain,
+		MaxHosts:                d.MaxHosts,
+		Concurrency:             d.Concurrency,
+		PerHost:                 d.PerHost,
+		RequestTimeout:          d.RequestTimeout.Std(),
+		ProviderTimeout:         d.ProviderTimeout.Std(),
+		RunTimeout:              d.RunTimeout.Std(),
+		MaxDocumentBytes:        d.MaxDocumentBytes,
+		MaxWireBytes:            d.MaxWireBytes,
+		MaxParserNodes:          d.MaxParserNodes,
+		MaxReferences:           d.MaxReferences,
+		MaxRedirects:            d.MaxRedirects,
+		RetryMaxAttempts:        d.RetryMaxAttempts,
+		Backoff: discovery.RetryBackoff{
+			Base:   d.RetryBackoff.Base.Std(),
+			Factor: d.RetryBackoff.Factor,
+			Jitter: d.RetryBackoff.Jitter,
+			Cap:    d.RetryBackoff.Cap.Std(),
+		},
+		RobotsCacheTTL:      d.RobotsCacheTTL.Std(),
+		AllowedSchemes:      d.AllowedSchemes,
+		AllowedContentTypes: d.AllowedContentTypes,
+	}
+}
+
+// splitFlagList acepta tanto `--providers a,b` como `--providers a --providers b`.
+func splitFlagList(values []string) []string {
+	out := make([]string, 0, len(values))
+	for _, v := range values {
+		for _, part := range splitOnComma(v) {
+			if part != "" {
+				out = append(out, part)
+			}
+		}
+	}
+	return out
+}
+
+func splitOnComma(v string) []string {
+	var out []string
+	start := 0
+	for i := 0; i <= len(v); i++ {
+		if i == len(v) || v[i] == ',' {
+			token := v[start:i]
+			for len(token) > 0 && (token[0] == ' ' || token[0] == '\t') {
+				token = token[1:]
+			}
+			for len(token) > 0 && (token[len(token)-1] == ' ' || token[len(token)-1] == '\t') {
+				token = token[:len(token)-1]
+			}
+			out = append(out, token)
+			start = i + 1
+		}
+	}
+	return out
+}

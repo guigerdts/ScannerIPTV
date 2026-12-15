@@ -56,6 +56,8 @@ func Run(args []string, stdin io.Reader, stderr io.Writer) int {
 	case "version":
 		fmt.Fprintln(stderr, version())
 		return ExitOK
+	case "discover":
+		return runDiscover(args[1:], stdin, stderr)
 	case "scan":
 		return runScan(args[1:], stdin, stderr)
 	case "xtream":
@@ -271,6 +273,10 @@ func usage(w io.Writer) {
                   (--password-env <VAR> | --password-stdin)
                   [--output <archivo>] [--config <json>]
                   [--include-warnings | --strict] [--strict-sources]
+  iptvscan discover [--config <json>] [--provider <id> | --providers <id,...>]
+                    [--out <json> | --report <json>] [--export <m3u>]
+                    [--resume <run_id>] [--dry-run]
+                    [--include-warnings | --strict]
   iptvscan version
 
 códigos de salida: 0 artefacto publicado, 1 sin artefacto, 2 uso/configuración, 3 cancelado`)
