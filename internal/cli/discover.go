@@ -1,14 +1,17 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 
 	"scanneriptv/internal/app"
@@ -96,6 +99,7 @@ func runDiscoverWith(args []string, stdin io.Reader, stderr io.Writer, deps disc
 	resume := fs.String("resume", "", "reanudar la corrida con este run_id en state_dir")
 	includeWarn := fs.Bool("include-warnings", false, "exportar también FUNCIONAL CON ADVERTENCIAS")
 	strict := fs.Bool("strict", false, "exportar solo FUNCIONAL (incompatible con --include-warnings)")
+	sourceRightsPath := fs.String("source-rights", "", "archivo JSON con declaraciones de derechos por fuente (A-D9); sin declaración no se exporta contenido descubierto")
 	fs.Var(&providersFlag, "providers", "proveedores a consultar, separados por comas o repetibles (anula el archivo)")
 	fs.Var(&providerFlag, "provider", "proveedor a consultar (repetible; alias de --providers)")
 	if err := fs.Parse(args); err != nil {
@@ -134,6 +138,16 @@ func runDiscoverWith(args []string, stdin io.Reader, stderr io.Writer, deps disc
 		return ExitUsage
 	}
 
+	var sourceRights map[string]contract.RightsRecord
+	if *sourceRightsPath != "" {
+		loaded, err := loadSourceRights(*sourceRightsPath)
+		if err != nil {
+			fmt.Fprintf(stderr, "error en --source-rights: %v\n", err)
+			return ExitUsage
+		}
+		sourceRights = loaded
+	}
+
 	if deps.providers == nil {
 		fmt.Fprintln(stderr, "error: no hay factory de proveedores")
 		return ExitUsage
@@ -148,16 +162,21 @@ func runDiscoverWith(args []string, stdin io.Reader, stderr io.Writer, deps disc
 	defer stop()
 
 	var channels []contract.Channel
+	var channelRights []contract.RightsRecord
 	report, runErr := discovery.Run(ctx, discovery.RunOptions{
-		Settings:  runSettingsFrom(cfg.Discovery, cfg.Transport),
-		Providers: providers,
-		Seeds:     cfg.Discovery.Seeds,
-		StateDir:  cfg.Discovery.StateDir,
-		RunID:     *resume,
-		Resume:    *resume != "",
-		DryRun:    *dryRun,
-		OnSource: func(_ discovery.DiscoveredSource, chans []contract.Channel) {
+		Settings:     runSettingsFrom(cfg.Discovery, cfg.Transport),
+		Providers:    providers,
+		Seeds:        cfg.Discovery.Seeds,
+		StateDir:     cfg.Discovery.StateDir,
+		RunID:        *resume,
+		Resume:       *resume != "",
+		DryRun:       *dryRun,
+		SourceRights: sourceRights,
+		OnSource: func(src discovery.DiscoveredSource, chans []contract.Channel) {
 			channels = append(channels, chans...)
+			for range chans {
+				channelRights = append(channelRights, src.Rights)
+			}
 		},
 	})
 	if ctx.Err() != nil {
@@ -185,7 +204,10 @@ func runDiscoverWith(args []string, stdin io.Reader, stderr io.Writer, deps disc
 	if reportPath == "" {
 		reportPath = filepath.Join(cfg.Discovery.StateDir, report.RunID, "report.json")
 	}
-	if err := publishReport(reportPath, report); err != nil {
+	if err := publishReport(ctx, reportPath, report); err != nil {
+		if cerr := ctx.Err(); cerr != nil && errors.Is(err, cerr) {
+			return ExitCancelled
+		}
 		fmt.Fprintf(stderr, "error: publicar informe: %v\n", err)
 		return ExitNoArtifact
 	}
@@ -196,7 +218,10 @@ func runDiscoverWith(args []string, stdin io.Reader, stderr io.Writer, deps disc
 		report.Totals.Channels, report.Totals.ChannelsExtracted, reportPath)
 
 	if runErr != nil {
-		fmt.Fprintf(stderr, "error: %v\n", runErr)
+		// El informe se publicó como diagnóstico de la corrida fallida; la salida 1
+		// corresponde a que no hay M3U exportable. Se declara explícitamente para que
+		// no quede ambiguo entre el informe presente y el código de salida.
+		fmt.Fprintf(stderr, "error de descubrimiento: %v (informe publicado: %s)\n", runErr, reportPath)
 		return ExitNoArtifact
 	}
 
@@ -210,28 +235,62 @@ func runDiscoverWith(args []string, stdin io.Reader, stderr io.Writer, deps disc
 		outFile = cfg.Export.Output
 	}
 	code, vrep := app.Run(ctx, app.Options{
-		Config:      cfg,
-		Channels:    channels,
-		IncludeWarn: *includeWarn,
-		Strict:      *strict,
-		Output:      outFile,
-		Version:     version(),
-		Command:     []string{"discover"},
-		Stderr:      stderr,
+		Config:        cfg,
+		Channels:      channels,
+		ChannelRights: channelRights,
+		IncludeWarn:   discoverIncludeWarnings(*includeWarn, cfg),
+		Strict:        *strict,
+		Output:        outFile,
+		Version:       version(),
+		Command:       []string{"discover"},
+		Stderr:        stderr,
 	})
-	if ctx.Err() != nil {
-		return ExitCancelled
-	}
 	fmt.Fprintf(stderr, "validación: %d canales, %d exportables\n", vrep.Entries, vrep.Exportable)
-	return code
+	return app.ExitForRun(ctx, code, vrep)
 }
 
-func publishReport(path string, report discovery.RunReport) error {
+// discoverIncludeWarnings aplica la precedencia CLI > archivo: el flag activa
+// advertencias y la configuración también; --strict las anula en la política.
+func discoverIncludeWarnings(flag bool, cfg config.Config) bool {
+	return flag || cfg.Export.IncludeWarnings
+}
+
+// loadSourceRights lee declaraciones de derechos revisadas por el operador
+// (A-D9). Cada entrada se valida completa: una declaración incompleta es un error
+// de uso, no un permiso implícito.
+func loadSourceRights(path string) (map[string]contract.RightsRecord, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("no se pudo leer el archivo: %w", err)
+	}
+	var doc struct {
+		Declarations map[string]contract.RightsRecord `json:"declarations"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&doc); err != nil {
+		return nil, fmt.Errorf("JSON inválido: %w", err)
+	}
+	if dec.More() {
+		return nil, fmt.Errorf("JSON con contenido extra después de las declaraciones")
+	}
+	for key, rec := range doc.Declarations {
+		if strings.TrimSpace(key) == "" {
+			return nil, fmt.Errorf("clave de fuente vacía")
+		}
+		if err := rec.Validate(); err != nil {
+			return nil, fmt.Errorf("fuente %q: %w", key, err)
+		}
+	}
+	return doc.Declarations, nil
+}
+
+func publishReport(ctx context.Context, path string, report discovery.RunReport) error {
 	data, err := discovery.MarshalReport(report)
 	if err != nil {
 		return err
 	}
-	return atomicfile.Publish(path, func(w io.Writer) error {
+	return atomicfile.PublishContext(ctx, path, func(w io.Writer) error {
 		_, err := w.Write(data)
 		return err
 	}, func(b []byte) error {

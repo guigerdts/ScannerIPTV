@@ -240,9 +240,27 @@ func TestDiscoverAllProvidersFailed(t *testing.T) {
 	if code != ExitNoArtifact {
 		t.Fatalf("exit %d, se esperaba 1: %s", code, stderr)
 	}
+	if !strings.Contains(stderr, "informe publicado") {
+		t.Fatalf("stderr debe declarar que el informe se publicó pese al fallo: %q", stderr)
+	}
 	r := readReport(t, out)
 	if len(r.Providers) != 1 || r.Providers[0].Error == "" {
 		t.Fatalf("el informe debe conservar el fallo: %#v", r.Providers)
+	}
+}
+
+// La configuración export.include_warnings también aplica en `discover`.
+func TestDiscoverIncludeWarningsConfigPrecedence(t *testing.T) {
+	cfg := config.Default()
+	if discoverIncludeWarnings(false, cfg) {
+		t.Fatal("por defecto no debe incluir advertencias")
+	}
+	cfg.Export.IncludeWarnings = true
+	if !discoverIncludeWarnings(false, cfg) {
+		t.Fatal("export.include_warnings debe activar advertencias en discover")
+	}
+	if !discoverIncludeWarnings(true, config.Default()) {
+		t.Fatal("--include-warnings debe activar advertencias")
 	}
 }
 
@@ -346,5 +364,40 @@ func TestProviderSettingsFromConfig(t *testing.T) {
 	}
 	if got.RetryBase != 250*time.Millisecond || got.RetryFactor != 3 || got.RetryJitter != 0.1 || got.RetryCap != 2*time.Second {
 		t.Fatalf("backoff = %+v", got)
+	}
+}
+
+func TestLoadSourceRightsValidatesDeclarations(t *testing.T) {
+	dir := t.TempDir()
+	good := filepath.Join(dir, "rights.json")
+	if err := os.WriteFile(good, []byte(`{"declarations":{"https://example.test/list.m3u":{"state":"license_declared","license":"CC-BY-4.0","evidence":["doc"],"date":"2026-12-15","scope":"M3U"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := loadSourceRights(good)
+	if err != nil {
+		t.Fatalf("declaración válida: %v", err)
+	}
+	if len(got) != 1 || got["https://example.test/list.m3u"].State != contract.RightsLicenseDeclared {
+		t.Fatalf("declaraciones = %#v", got)
+	}
+
+	badCases := map[string]string{
+		"incompleta": `{"declarations":{"x":{"state":"authorized"}}}`,
+		"unknown":    `{"declarations":{"x":{"state":"inventado"}}}`,
+		"clave":      `{"declarations":{" ":{"state":"prohibited"}}}`,
+		"extra":      `{"declarations":{},"otra":1}`,
+		"json":       `{`,
+	}
+	for name, body := range badCases {
+		path := filepath.Join(dir, name+".json")
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := loadSourceRights(path); err == nil {
+			t.Errorf("%s: se esperaba error", name)
+		}
+	}
+	if _, err := loadSourceRights(filepath.Join(dir, "missing.json")); err == nil {
+		t.Error("archivo ausente debe ser error de uso")
 	}
 }

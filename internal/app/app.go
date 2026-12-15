@@ -5,6 +5,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -32,7 +33,11 @@ type Options struct {
 	// Channels son canales ya extraídos por el motor de descubrimiento. Entran al
 	// mismo pipeline de validación, clasificación, journal y exportación que los
 	// leídos de fuentes: el descubrimiento no emite veredictos propios.
-	Channels      []contract.Channel
+	Channels []contract.Channel
+	// ChannelRights, opcional y alineado por índice con Channels, son las
+	// condiciones de uso resueltas por fuente (A-D9). Si falta o está vacío para un
+	// canal descubierto, se resuelve como permission_unknown y no se exporta.
+	ChannelRights []contract.RightsRecord
 	IncludeWarn   bool
 	Strict        bool
 	StrictSources bool
@@ -41,6 +46,10 @@ type Options struct {
 	Command       []string
 	Clock         contract.Clock
 	Stderr        io.Writer
+
+	// afterPublish es un punto de inyección de pruebas: se ejecuta una vez
+	// confirmado el rename, antes de cerrar el journal y devolver el resultado.
+	afterPublish func()
 }
 
 // Report resume la corrida.
@@ -50,6 +59,14 @@ type Report struct {
 	States     map[contract.State]int
 	Partial    bool
 	Warnings   int
+	// Published indica que el rename atómico del M3U quedó confirmado (G-2). Una
+	// cancelación posterior no cambia este resultado.
+	Published bool
+	// Cancelled indica que la cancelación impidió publicar (antes del rename).
+	Cancelled bool
+	// RightsExcluded cuenta canales técnicamente exportables (D5) que no se
+	// exportaron por no tener permiso de redistribución (A-D9).
+	RightsExcluded int
 }
 
 // Run ejecuta la corrida completa y devuelve el código de salida del contrato.
@@ -73,16 +90,19 @@ func Run(ctx context.Context, opt Options) (int, Report) {
 	})
 	router := routerFetcher{remote: fetcher}
 
-	jr, err := journal.New(opt.Config.Journal.Dir, journal.RunInfo{
-		Version: opt.Version, Command: opt.Command, Config: opt.Config,
-		Seed: opt.Config.Retry.Seed, Started: opt.Clock.Now(),
-	}, opt.Config.Journal.KeepRuns, opt.Config.Journal.State, opt.Clock)
-	if err != nil {
-		fmt.Fprintf(opt.Stderr, "error: no se pudo crear el journal: %v\n", err)
-		return 1, rep
+	var all []contract.Channel
+	var allRights []contract.RightsRecord
+	var runRights []contract.RightsRecord
+	seenRights := map[string]struct{}{}
+	addRights := func(r contract.RightsRecord) {
+		key := string(r.State) + "\x00" + r.Source + "\x00" + r.License + "\x00" + r.Date + "\x00" + r.Scope
+		if _, ok := seenRights[key]; ok {
+			return
+		}
+		seenRights[key] = struct{}{}
+		runRights = append(runRights, r.Redacted())
 	}
 
-	var all []contract.Channel
 	var failed, truncated []contract.SourceID
 	srcResults := make([]source.Result, 0, len(opt.Inputs))
 	for _, in := range opt.Inputs {
@@ -109,8 +129,15 @@ func Run(ctx context.Context, opt Options) (int, Report) {
 		if r.State == source.StateTruncated {
 			truncated = append(truncated, r.ID)
 		}
+		// source.Load ya resolvió los derechos; volver a resolver hace idempotente
+		// el default para resultados construidos sin pasar por Load.
+		rights := contract.ResolveRights(r.Rights, r.ID.Label, r.ID.Kind)
+		if len(r.Channels) > 0 {
+			addRights(rights)
+		}
 		for _, ch := range r.Channels {
 			all = append(all, ch)
+			allRights = append(allRights, rights)
 		}
 		if r.Err != nil && r.Err.Class == contract.ClassUnsupported {
 			// Un formato no soportado se nombra con precisión, nunca como canal muerto.
@@ -118,7 +145,34 @@ func Run(ctx context.Context, opt Options) (int, Report) {
 		}
 	}
 	// Los canales descubiertos se validan exactamente como los leídos de una fuente.
-	all = append(all, opt.Channels...)
+	// Sus condiciones de uso son independientes de la capacidad técnica (A-D9): una
+	// fuente descubierta sin declaración del operador queda en permission_unknown.
+	for i, ch := range opt.Channels {
+		var rec contract.RightsRecord
+		if i < len(opt.ChannelRights) {
+			rec = opt.ChannelRights[i]
+		}
+		rights := contract.ResolveRights(rec, ch.Source.Label, ch.Source.Kind)
+		addRights(rights)
+		all = append(all, ch)
+		allRights = append(allRights, rights)
+	}
+
+	jr, err := journal.New(opt.Config.Journal.Dir, journal.RunInfo{
+		Version: opt.Version, Command: opt.Command, Config: opt.Config,
+		Seed: opt.Config.Retry.Seed, Started: opt.Clock.Now(), Rights: runRights,
+	}, opt.Config.Journal.KeepRuns, opt.Config.Journal.State, opt.Clock)
+	if err != nil {
+		fmt.Fprintf(opt.Stderr, "error: no se pudo crear el journal: %v\n", err)
+		return 1, rep
+	}
+	if ctx.Err() != nil && len(all) == 0 {
+		rep.Cancelled = true
+		jr.Partial(failed, truncated)
+		_ = jr.Close(opt.Config.Journal.KeepRuns)
+		fmt.Fprintln(opt.Stderr, "cancelado")
+		return 3, rep
+	}
 	if len(all) == 0 {
 		jr.Partial(failed, truncated)
 		_ = jr.Close(opt.Config.Journal.KeepRuns)
@@ -147,6 +201,7 @@ func Run(ctx context.Context, opt Options) (int, Report) {
 	})
 
 	verdicts := make([]contract.Verdict, 0, len(all))
+	verdictRights := make([]contract.RightsRecord, 0, len(all))
 	err = jobs.Run(ctx, exec, len(all),
 		func(i int) string { return hostOf(all[i].URL) },
 		func(wctx context.Context, i int, progress func()) (contract.Verdict, error) {
@@ -160,8 +215,10 @@ func Run(ctx context.Context, opt Options) (int, Report) {
 				v = contract.Verdict{Channel: all[i], Err: apperr.AsError(jerr), Level: contract.LevelNone}
 			}
 			verdicts = append(verdicts, v)
+			verdictRights = append(verdictRights, allRights[i])
 		})
 	if err != nil {
+		rep.Cancelled = true
 		fmt.Fprintln(opt.Stderr, "cancelado")
 		_ = jr.Close(opt.Config.Journal.KeepRuns)
 		return 3, rep
@@ -196,8 +253,13 @@ func Run(ctx context.Context, opt Options) (int, Report) {
 		v.State, v.Level = policy.Classify(v.Evidence, v.Warnings, v.Err)
 		rep.States[v.State]++
 		rep.Warnings += len(v.Warnings)
-		if policy.Export(v.State) {
+		// D5 decide capacidad técnica; A-D9 es un eje independiente: un canal
+		// funcional sin permiso de redistribución no se exporta y su estado no
+		// cambia. La exclusión se cuenta y se informa, nunca es silenciosa.
+		if policy.ExportWithRights(v.State, verdictRights[i]) {
 			exportable = append(exportable, v.Channel)
+		} else if policy.Export(v.State) {
+			rep.RightsExcluded++
 		}
 		if err := jr.Verdict(*v); err != nil {
 			fmt.Fprintf(opt.Stderr, "error: journal: %v\n", err)
@@ -221,8 +283,22 @@ func Run(ctx context.Context, opt Options) (int, Report) {
 			out = opt.Config.Export.Output
 		}
 		if err := publish(ctx, out, exportable); err != nil {
-			fmt.Fprintf(opt.Stderr, "error: no se publicó el artefacto: %v\n", err)
-			exit = 1
+			// Cancelación antes del rename: no hay artefacto y la salida es 3.
+			// Una vez confirmado el rename, PublishContext devuelve nil aunque el
+			// contexto se haya cancelado después: ese es el punto de commit.
+			if cerr := ctx.Err(); cerr != nil && errors.Is(err, cerr) {
+				rep.Cancelled = true
+				fmt.Fprintln(opt.Stderr, "cancelado")
+				exit = 3
+			} else {
+				fmt.Fprintf(opt.Stderr, "error: no se publicó el artefacto: %v\n", err)
+				exit = 1
+			}
+		} else {
+			rep.Published = true
+			if opt.afterPublish != nil {
+				opt.afterPublish()
+			}
 		}
 	}
 	if err := jr.Close(opt.Config.Journal.KeepRuns); err != nil {
@@ -251,6 +327,9 @@ func publish(ctx context.Context, path string, chs []contract.Channel) error {
 
 func writeSummary(w io.Writer, rep Report, partial bool, failed, truncated []contract.SourceID, exit int) {
 	fmt.Fprintf(w, "canales leídos: %d, exportables: %d\n", rep.Entries, rep.Exportable)
+	if rep.RightsExcluded > 0 {
+		fmt.Fprintf(w, "excluidos por derechos de redistribución: %d\n", rep.RightsExcluded)
+	}
 	for _, s := range []contract.State{
 		contract.StateFunctional, contract.StateFunctionalWithWarnings, contract.StateUnstable,
 		contract.StateUnavailable, contract.StateAuthError, contract.StateFormatError,
@@ -270,7 +349,25 @@ func writeSummary(w io.Writer, rep Report, partial bool, failed, truncated []con
 			fmt.Fprintf(w, "  fuente %s (%s)\n", s.Label, s.Digest[:12])
 		}
 	}
-	_ = exit
+	if exit != 0 {
+		fmt.Fprintf(w, "código de salida: %d\n", exit)
+	}
+}
+
+// ExitForRun resuelve el código del CLI sin sobrescribir una publicación ya
+// confirmada (G-2): solo una cancelación que impidió publicar devuelve 3.
+func ExitForRun(ctx context.Context, code int, rep Report) int {
+	const exitCancelled = 3
+	if rep.Published {
+		return code
+	}
+	if rep.Cancelled {
+		return exitCancelled
+	}
+	if ctx != nil && ctx.Err() != nil && code == 0 {
+		return exitCancelled
+	}
+	return code
 }
 
 // findEPG busca un argumento --epg entre las entradas; el CLI lo convierte en Input.

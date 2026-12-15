@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -183,6 +184,126 @@ func TestRunWithoutExportableFailsAndPublishesNothing(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "canales leídos") {
 		t.Errorf("resumen ausente: %s", stderr.String())
+	}
+	// G-5: el resumen refleja el código de salida real.
+	if !strings.Contains(stderr.String(), "código de salida: 1") {
+		t.Errorf("resumen sin código de salida: %s", stderr.String())
+	}
+}
+
+// functionalHLSList crea un servidor HLS local mínimo (ffmpeg real) y devuelve la
+// lista M3U que apunta a él. Sin ffmpeg/ffprobe la prueba se bloquea por entorno.
+func functionalHLSList(t *testing.T) string {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("integración con ffprobe")
+	}
+	if _, err := exec.LookPath("ffprobe"); err != nil {
+		t.Skip("BLOQUEADA POR ENTORNO: ffprobe ausente")
+	}
+	segDir := t.TempDir()
+	if !makeSegments(t, segDir) {
+		t.Skip("BLOQUEADA POR ENTORNO: sin muestras reales")
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/live/index.m3u8", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+		fmt.Fprint(w, "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:0\n"+
+			"#EXTINF:2.0,\nseg0.ts\n#EXTINF:2.0,\nseg1.ts\n#EXTINF:2.0,\nseg2.ts\n#EXT-X-ENDLIST\n")
+	})
+	for i := 0; i < 3; i++ {
+		name := fmt.Sprintf("/live/seg%d.ts", i)
+		file := filepath.Join(segDir, fmt.Sprintf("seg%d.ts", i))
+		mux.HandleFunc(name, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "video/mp2t")
+			http.ServeFile(w, r, file)
+		})
+	}
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	list := filepath.Join(t.TempDir(), "lista.m3u")
+	content := "#EXTM3U\n" +
+		"#EXTINF:-1 tvg-id=\"live\" tvg-logo=\"http://x/l.png\" group-title=\"G\",Canal vivo\n" +
+		srv.URL + "/live/index.m3u8\n"
+	if err := os.WriteFile(list, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return list
+}
+
+// G-2: una cancelación posterior al rename confirmado no convierte la publicación
+// en ExitCancelled; el resultado queda publicado.
+func TestPublishedResultSurvivesCancellationAfterRename(t *testing.T) {
+	list := functionalHLSList(t)
+	out := filepath.Join(t.TempDir(), "ListaIPTV.m3u")
+	cfg := testConfig(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var stderr strings.Builder
+	code, rep := Run(ctx, Options{
+		Config: cfg, Inputs: []source.Input{{Ref: list}},
+		Output: out, Version: "test", Stderr: &stderr,
+		afterPublish: cancel,
+	})
+	if code != 0 {
+		t.Fatalf("exit %d, stderr:\n%s", code, stderr.String())
+	}
+	if !rep.Published || rep.Cancelled {
+		t.Fatalf("resultado publicado: published=%v cancelled=%v", rep.Published, rep.Cancelled)
+	}
+	if got := ExitForRun(ctx, code, rep); got != 0 {
+		t.Fatalf("ExitForRun tras rename = %d, se esperaba 0", got)
+	}
+	if _, err := os.Stat(out); err != nil {
+		t.Fatalf("artefacto ausente: %v", err)
+	}
+}
+
+// G-2: cancelación antes del rename no publica y devuelve 3; ExitForRun lo respeta.
+func TestCancelledBeforePublishReturnsCancelled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if got := ExitForRun(ctx, 3, Report{Cancelled: true}); got != 3 {
+		t.Fatalf("ExitForRun = %d", got)
+	}
+	if got := ExitForRun(ctx, 0, Report{Published: true}); got != 0 {
+		t.Fatalf("publicación confirmada sobrescrita: %d", got)
+	}
+}
+
+// G-2: re-ejecución idempotente sobre el mismo destino: mismo artefacto, sin
+// temporales residuales y publicación confirmada en ambas corridas.
+func TestRunRepublishIsIdempotent(t *testing.T) {
+	list := functionalHLSList(t)
+	dir := t.TempDir()
+	out := filepath.Join(dir, "ListaIPTV.m3u")
+	cfg := testConfig(t)
+	var first []byte
+	for i := 0; i < 2; i++ {
+		var stderr strings.Builder
+		code, rep := Run(context.Background(), Options{
+			Config: cfg, Inputs: []source.Input{{Ref: list}},
+			Output: out, Version: "test", Stderr: &stderr,
+		})
+		if code != 0 || !rep.Published || rep.Cancelled {
+			t.Fatalf("corrida %d: exit %d published=%v cancelled=%v\n%s", i, code, rep.Published, rep.Cancelled, stderr.String())
+		}
+		data, err := os.ReadFile(out)
+		if err != nil {
+			t.Fatalf("corrida %d: artefacto ausente: %v", i, err)
+		}
+		if i == 0 {
+			first = data
+		} else if !bytes.Equal(first, data) {
+			t.Fatalf("artefacto no idempotente:\nprimera:\n%s\nsegunda:\n%s", first, data)
+		}
+	}
+	tmp, err := filepath.Glob(filepath.Join(dir, ".iptvscan-*.tmp"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tmp) != 0 {
+		t.Fatalf("temporales residuales: %v", tmp)
 	}
 }
 

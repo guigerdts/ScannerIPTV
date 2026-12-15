@@ -40,9 +40,6 @@ func (m *multiString) Set(v string) error {
 	return nil
 }
 
-// passwordStdin es un flag booleano que se declara pero se interpreta aparte.
-type passwordStdin struct{ set bool }
-
 // Run ejecuta el CLI y devuelve el código de salida.
 func Run(args []string, stdin io.Reader, stderr io.Writer) int {
 	if stderr == nil {
@@ -194,17 +191,16 @@ func dispatch(cfg config.Config, ins []source.Input, include, strict, strictSour
 
 	// La contraseña nunca viaja en el comando registrado.
 	cmd := redactedCommand(ins)
-	code, _ := app.Run(ctx, app.Options{
+	code, rep := app.Run(ctx, app.Options{
 		Config: cfg, Inputs: ins,
 		IncludeWarn: include || cfg.Export.IncludeWarnings,
 		Strict:      strict, StrictSources: strictSources,
 		Output: output, Version: version(), Command: cmd,
 		Stderr: stderr,
 	})
-	if ctx.Err() != nil {
-		return ExitCancelled
-	}
-	return code
+	// El resultado de app.Run ya distingue cancelación antes del rename de una
+	// publicación confirmada; una señal posterior al rename no la reescribe (G-2).
+	return app.ExitForRun(ctx, code, rep)
 }
 
 func redactedCommand(ins []source.Input) []string {
@@ -275,6 +271,7 @@ func usage(w io.Writer) {
                   [--include-warnings | --strict] [--strict-sources]
   iptvscan discover [--config <json>] [--provider <id> | --providers <id,...>]
                     [--out <json> | --report <json>] [--export <m3u>]
+                    [--source-rights <json>]
                     [--resume <run_id>] [--dry-run]
                     [--include-warnings | --strict]
   iptvscan version
