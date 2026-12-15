@@ -33,6 +33,9 @@ type Settings struct {
 	MaxRedirects  int
 	KeepAlive     bool
 	UserAgent     string
+	// DialObserver, si no es nil, recibe la IP validada que se usará en el dial. Es
+	// solo observación (pruebas de pin-DNS); no altera la conexión.
+	DialObserver func(net.IP)
 }
 
 // DefaultUserAgent se usa solo si la entrada no exige uno propio.
@@ -59,7 +62,7 @@ func New(s Settings) *Fetcher {
 	dialer := &net.Dialer{Timeout: s.Connect, KeepAlive: 30 * time.Second}
 	tr := &http.Transport{
 		Proxy:                 nil, // sin proxies ambientales: el destino se decide aquí
-		DialContext:           guardedDial(dialer, guard, s.Connect),
+		DialContext:           guardedDial(dialer, guard, s.Connect, s.DialObserver),
 		TLSHandshakeTimeout:   s.TLS,
 		ResponseHeaderTimeout: s.Read,
 		DisableKeepAlives:     !s.KeepAlive,
@@ -73,7 +76,8 @@ func New(s Settings) *Fetcher {
 			// len(via)==1. Se permiten exactamente MaxRedirects saltos, y 0 significa
 			// "no seguir ninguna" (doc 03 §1, rango 0–20).
 			if len(via) > s.MaxRedirects {
-				return fmt.Errorf("demasiadas redirecciones (%d)", len(via))
+				return apperr.New(contract.ClassConnect, "fetch", "redirect.too_many", false,
+					fmt.Sprintf("más de %d redirecciones", s.MaxRedirects))
 			}
 			// Política de origen: las cabeceras de la entrada pertenecen solo a su
 			// origen. Go recopia las cabeceras de la petición INICIAL en cada salto
@@ -114,7 +118,7 @@ func sanitizeAcrossOrigin(h http.Header) {
 
 // guardedDial resuelve y valida cada destino antes de conectar, incluidos los saltos
 // de redirección. Fija la IP validada para evitar rebinding entre comprobación y uso.
-func guardedDial(d *net.Dialer, g *urlutil.Guard, timeout time.Duration) func(context.Context, string, string) (net.Conn, error) {
+func guardedDial(d *net.Dialer, g *urlutil.Guard, timeout time.Duration, observe func(net.IP)) func(context.Context, string, string) (net.Conn, error) {
 	return func(ctx context.Context, network, addr string) (net.Conn, error) {
 		host, port, err := net.SplitHostPort(addr)
 		if err != nil {
@@ -128,6 +132,9 @@ func guardedDial(d *net.Dialer, g *urlutil.Guard, timeout time.Duration) func(co
 		}
 		if len(ips) == 0 {
 			return nil, apperr.New(contract.ClassDNS, "dial", "dns.empty", false, "sin direcciones")
+		}
+		if observe != nil {
+			observe(ips[0])
 		}
 		return d.DialContext(ctx, network, net.JoinHostPort(ips[0].String(), port))
 	}
@@ -154,9 +161,8 @@ func classifyGuardError(err error) *contract.Error {
 	return apperr.Wrap(contract.ClassUnsupported, "dial", "ssrf.blocked", false, err)
 }
 
-// Get realiza una única petición. Los errores de red se clasifican en la taxonomía
-// aprobada; un status >= 400 no devuelve cuerpo utilizable.
-func (f *Fetcher) Get(ctx context.Context, req contract.FetchRequest) (*contract.FetchResponse, error) {
+// newHTTPRequest aplica la guarda de esquema y las cabeceras aprobadas.
+func (f *Fetcher) newHTTPRequest(ctx context.Context, req contract.FetchRequest) (*http.Request, *contract.Error) {
 	if err := urlutil.CheckScheme(req.URL); err != nil {
 		return nil, apperr.Wrap(contract.ClassUnsupported, "fetch", "scheme.rejected", false, err)
 	}
@@ -180,6 +186,16 @@ func (f *Fetcher) Get(ctx context.Context, req contract.FetchRequest) (*contract
 		hreq.Header.Set(kv[0], kv[1])
 	}
 	hreq.Header.Set("Accept", "*/*")
+	return hreq, nil
+}
+
+// Get realiza una única petición. Los errores de red se clasifican en la taxonomía
+// aprobada; un status >= 400 no devuelve cuerpo utilizable.
+func (f *Fetcher) Get(ctx context.Context, req contract.FetchRequest) (*contract.FetchResponse, error) {
+	hreq, ce := f.newHTTPRequest(ctx, req)
+	if ce != nil {
+		return nil, ce
+	}
 
 	resp, err := f.client.Do(hreq)
 	if err != nil {
@@ -213,6 +229,50 @@ func (f *Fetcher) Get(ctx context.Context, req contract.FetchRequest) (*contract
 		return nil, ce
 	}
 
+	return &contract.FetchResponse{
+		Status:   resp.StatusCode,
+		Header:   resp.Header,
+		Body:     newIdleBody(resp.Body, f.settings.Read),
+		FinalURL: final,
+	}, nil
+}
+
+// GetDetailed realiza una única petición y entrega también las respuestas no-2xx con
+// su status y cabeceras, sin cuerpo útil. Es una ampliación aditiva de la capa: existe
+// para que un proveedor respete X-RateLimit/Retry-After sin reinterpretar el error del
+// transporte. Get conserva su comportamiento y su clasificación.
+func (f *Fetcher) GetDetailed(ctx context.Context, req contract.FetchRequest) (*contract.FetchResponse, error) {
+	hreq, ce := f.newHTTPRequest(ctx, req)
+	if ce != nil {
+		return nil, ce
+	}
+	resp, err := f.client.Do(hreq)
+	if err != nil {
+		ce := apperr.FromNet("fetch", err)
+		var ce2 *contract.Error
+		if errors.As(err, &ce2) {
+			return nil, ce2
+		}
+		if ce == nil {
+			ce = apperr.New(contract.ClassInternal, "fetch", "internal", false, "error de transporte")
+		}
+		ce.Detail = contract.Redact(req.URL)
+		return nil, ce
+	}
+	final := req.URL
+	if resp.Request != nil && resp.Request.URL != nil {
+		final = resp.Request.URL.String()
+	}
+	if resp.StatusCode >= 400 {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
+		_ = resp.Body.Close()
+		return &contract.FetchResponse{
+			Status:   resp.StatusCode,
+			Header:   resp.Header,
+			Body:     http.NoBody,
+			FinalURL: final,
+		}, nil
+	}
 	return &contract.FetchResponse{
 		Status:   resp.StatusCode,
 		Header:   resp.Header,

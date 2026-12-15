@@ -81,6 +81,11 @@ const (
 	SourceHTTP   SourceKind = "http"
 	SourceXtream SourceKind = "xtream"
 	SourceDirect SourceKind = "direct"
+	// SourceDiscovered identifica una fuente hallada por el motor de descubrimiento.
+	// Es la única ampliación de enum autorizada por Fase 1 bis (07 §4): semánticamente
+	// idéntica a http en transporte y validación, distinta solo de forma declarativa.
+	// No añade campos a SourceID ni altera la precedencia de validación.
+	SourceDiscovered SourceKind = "discovered"
 )
 
 // SourceID identifica el origen sin exponerlo: el journal nunca guarda la fuente en claro.

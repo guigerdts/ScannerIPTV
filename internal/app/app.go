@@ -27,8 +27,12 @@ import (
 
 // Options describe una corrida ya validada.
 type Options struct {
-	Config        config.Config
-	Inputs        []source.Input
+	Config config.Config
+	Inputs []source.Input
+	// Channels son canales ya extraídos por el motor de descubrimiento. Entran al
+	// mismo pipeline de validación, clasificación, journal y exportación que los
+	// leídos de fuentes: el descubrimiento no emite veredictos propios.
+	Channels      []contract.Channel
 	IncludeWarn   bool
 	Strict        bool
 	StrictSources bool
@@ -113,6 +117,8 @@ func Run(ctx context.Context, opt Options) (int, Report) {
 			fmt.Fprintf(opt.Stderr, "aviso: fuente %s no soportada (%s)\n", r.ID.Label, r.Err.Code)
 		}
 	}
+	// Los canales descubiertos se validan exactamente como los leídos de una fuente.
+	all = append(all, opt.Channels...)
 	if len(all) == 0 {
 		jr.Partial(failed, truncated)
 		_ = jr.Close(opt.Config.Journal.KeepRuns)
