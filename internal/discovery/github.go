@@ -3,6 +3,7 @@ package discovery
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -20,30 +21,39 @@ import (
 // implementado con pruebas de Nivel 1–4; no es operativo hasta una prueba real
 // autorizada (02 §5.1, A-D1). Nunca usa scraping HTML ni credenciales.
 type GitHub struct {
-	mu        sync.Mutex
-	id        ProviderID
-	baseURL   string
-	fetcher   contract.Fetcher
-	userAgent string
-	maxBytes  int64
-	status    ProviderStatus
-	quota     QuotaState
-	exhausted bool
+	mu         sync.Mutex
+	id         ProviderID
+	baseURL    string
+	rawBaseURL string
+	fetcher    contract.Fetcher
+	userAgent  string
+	maxBytes   int64
+	status     ProviderStatus
+	quota      QuotaState
+	exhausted  bool
+	retry      retryState
 }
 
 // GitHubOptions configura el proveedor. BaseURL y Fetcher permiten un servidor local
 // en pruebas; en producción ambos quedan en sus defaults.
 type GitHubOptions struct {
-	BaseURL   string
-	Fetcher   contract.Fetcher
-	UserAgent string
-	MaxBytes  int64
+	BaseURL    string
+	RawBaseURL string
+	Fetcher    contract.Fetcher
+	UserAgent  string
+	MaxBytes   int64
+	// Settings lleva los límites configurables de red y reintento. Cero toma los
+	// defaults documentados; el CLI inyecta `discovery.*`.
+	Settings ProviderSettings
 }
 
 // NewGitHub construye el proveedor.
 func NewGitHub(opt GitHubOptions) *GitHub {
 	if opt.BaseURL == "" {
 		opt.BaseURL = "https://api.github.com"
+	}
+	if opt.RawBaseURL == "" {
+		opt.RawBaseURL = defaultGitHubRawBase
 	}
 	if opt.UserAgent == "" {
 		opt.UserAgent = transport.DefaultUserAgent
@@ -52,22 +62,17 @@ func NewGitHub(opt GitHubOptions) *GitHub {
 		opt.MaxBytes = 1 << 20
 	}
 	if opt.Fetcher == nil {
-		opt.Fetcher = transport.New(transport.Settings{
-			DNS:          3 * time.Second,
-			Connect:      5 * time.Second,
-			TLS:          5 * time.Second,
-			Read:         10 * time.Second,
-			MaxRedirects: 3,
-			UserAgent:    opt.UserAgent,
-		})
+		opt.Fetcher = transport.New(providerTransportSettings(opt.Settings, opt.UserAgent))
 	}
 	return &GitHub{
-		id:        "github",
-		baseURL:   strings.TrimRight(opt.BaseURL, "/"),
-		fetcher:   opt.Fetcher,
-		userAgent: opt.UserAgent,
-		maxBytes:  opt.MaxBytes,
-		status:    StatusEnabled,
+		id:         "github",
+		baseURL:    strings.TrimRight(opt.BaseURL, "/"),
+		rawBaseURL: strings.TrimRight(opt.RawBaseURL, "/"),
+		fetcher:    opt.Fetcher,
+		userAgent:  opt.UserAgent,
+		maxBytes:   opt.MaxBytes,
+		status:     StatusEnabled,
+		retry:      newRetryState(opt.Settings),
 	}
 }
 
@@ -149,24 +154,17 @@ func (g *GitHub) SearchRepositories(ctx context.Context, q Query, page Page) (Re
 		Headers:  contract.HTTPHeaders{UserAgent: ua},
 		MaxBytes: limit,
 	}
-	resp, err := g.fetch(ctx, req)
+	resp, err := g.doGet(ctx, req)
 	if err != nil {
 		g.degrade()
-		return ResultPage{}, classifyProviderError(err)
+		return ResultPage{}, err
 	}
 	defer resp.Body.Close()
-
-	g.observeQuota(resp.Header)
-	if resp.Status >= 400 {
-		g.degrade()
-		return ResultPage{}, g.statusError(resp)
-	}
 
 	body, rerr := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if rerr != nil {
 		g.degrade()
-		return ResultPage{}, NewError(contract.ClassConnect, "provider", "body.incomplete", true,
-			"cuerpo de respuesta incompleto", rerr)
+		return ResultPage{}, bodyReadError(rerr)
 	}
 	if int64(len(body)) > limit {
 		g.degrade()
@@ -205,6 +203,21 @@ func (g *GitHub) SearchRepositories(ctx context.Context, q Query, page Page) (Re
 		out.Next = &Page{Number: num + 1}
 	}
 	return out, nil
+}
+
+// doGet ejecuta una solicitud con la política de reintentos única del proveedor y
+// observa la cuota en cada respuesta, incluidas las no-2xx.
+func (g *GitHub) doGet(ctx context.Context, req contract.FetchRequest) (*contract.FetchResponse, error) {
+	get := func(ctx context.Context, req contract.FetchRequest) (*contract.FetchResponse, error) {
+		resp, err := g.fetch(ctx, req)
+		if err == nil {
+			g.observeQuota(resp.Header)
+		}
+		return resp, err
+	}
+	return doProviderGet(ctx, &g.retry, get, req, func(resp *contract.FetchResponse) error {
+		return g.statusError(resp)
+	})
 }
 
 // fetch usa GetDetailed cuando el transporte lo ofrece (para leer X-RateLimit en
@@ -279,7 +292,8 @@ func classifyProviderError(err error) error {
 	if err == nil {
 		return nil
 	}
-	if ce, ok := err.(*contract.Error); ok {
+	var ce *contract.Error
+	if errors.As(err, &ce) {
 		if ce.Code == "http.429" {
 			ce.Class = contract.ClassLimit
 			ce.Retryable = false

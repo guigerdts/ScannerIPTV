@@ -21,30 +21,39 @@ import (
 // ni tokens; un token opcional solo podría llegar por variable de entorno, nunca por
 // flag, y esta implementación no lo requiere.
 type GitLab struct {
-	mu        sync.Mutex
-	id        ProviderID
-	baseURL   string
-	fetcher   contract.Fetcher
-	userAgent string
-	maxBytes  int64
-	status    ProviderStatus
-	quota     QuotaState
-	exhausted bool
+	mu         sync.Mutex
+	id         ProviderID
+	baseURL    string
+	rawBaseURL string
+	fetcher    contract.Fetcher
+	userAgent  string
+	maxBytes   int64
+	status     ProviderStatus
+	quota      QuotaState
+	exhausted  bool
+	retry      retryState
 }
 
 // GitLabOptions configura el proveedor. BaseURL y Fetcher permiten un servidor local
 // en pruebas; en producción ambos quedan en sus defaults.
 type GitLabOptions struct {
-	BaseURL   string
-	Fetcher   contract.Fetcher
-	UserAgent string
-	MaxBytes  int64
+	BaseURL    string
+	RawBaseURL string
+	Fetcher    contract.Fetcher
+	UserAgent  string
+	MaxBytes   int64
+	// Settings lleva los límites configurables de red y reintento. Cero toma los
+	// defaults documentados; el CLI inyecta `discovery.*`.
+	Settings ProviderSettings
 }
 
 // NewGitLab construye el proveedor.
 func NewGitLab(opt GitLabOptions) *GitLab {
 	if opt.BaseURL == "" {
 		opt.BaseURL = "https://gitlab.com"
+	}
+	if opt.RawBaseURL == "" {
+		opt.RawBaseURL = defaultGitLabRawBase
 	}
 	if opt.UserAgent == "" {
 		opt.UserAgent = transport.DefaultUserAgent
@@ -53,22 +62,17 @@ func NewGitLab(opt GitLabOptions) *GitLab {
 		opt.MaxBytes = 1 << 20
 	}
 	if opt.Fetcher == nil {
-		opt.Fetcher = transport.New(transport.Settings{
-			DNS:          3 * time.Second,
-			Connect:      5 * time.Second,
-			TLS:          5 * time.Second,
-			Read:         10 * time.Second,
-			MaxRedirects: 3,
-			UserAgent:    opt.UserAgent,
-		})
+		opt.Fetcher = transport.New(providerTransportSettings(opt.Settings, opt.UserAgent))
 	}
 	return &GitLab{
-		id:        "gitlab",
-		baseURL:   strings.TrimRight(opt.BaseURL, "/"),
-		fetcher:   opt.Fetcher,
-		userAgent: opt.UserAgent,
-		maxBytes:  opt.MaxBytes,
-		status:    StatusEnabled,
+		id:         "gitlab",
+		baseURL:    strings.TrimRight(opt.BaseURL, "/"),
+		rawBaseURL: strings.TrimRight(opt.RawBaseURL, "/"),
+		fetcher:    opt.Fetcher,
+		userAgent:  opt.UserAgent,
+		maxBytes:   opt.MaxBytes,
+		status:     StatusEnabled,
+		retry:      newRetryState(opt.Settings),
 	}
 }
 
@@ -148,24 +152,17 @@ func (g *GitLab) SearchRepositories(ctx context.Context, q Query, page Page) (Re
 		Headers:  contract.HTTPHeaders{UserAgent: ua},
 		MaxBytes: limit,
 	}
-	resp, err := g.fetch(ctx, req)
+	resp, err := g.doGet(ctx, req)
 	if err != nil {
 		g.degrade()
-		return ResultPage{}, classifyProviderError(err)
+		return ResultPage{}, err
 	}
 	defer resp.Body.Close()
-
-	g.observeQuota(resp.Header)
-	if resp.Status >= 400 {
-		g.degrade()
-		return ResultPage{}, g.statusError(resp)
-	}
 
 	body, rerr := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if rerr != nil {
 		g.degrade()
-		return ResultPage{}, NewError(contract.ClassConnect, "provider", "body.incomplete", true,
-			"cuerpo de respuesta incompleto", rerr)
+		return ResultPage{}, bodyReadError(rerr)
 	}
 	if int64(len(body)) > limit {
 		g.degrade()
@@ -201,6 +198,21 @@ func (g *GitLab) SearchRepositories(ctx context.Context, q Query, page Page) (Re
 		out.Next = &Page{Number: num + 1}
 	}
 	return out, nil
+}
+
+// doGet ejecuta una solicitud con la política de reintentos única del proveedor y
+// observa la cuota en cada respuesta, incluidas las no-2xx.
+func (g *GitLab) doGet(ctx context.Context, req contract.FetchRequest) (*contract.FetchResponse, error) {
+	get := func(ctx context.Context, req contract.FetchRequest) (*contract.FetchResponse, error) {
+		resp, err := g.fetch(ctx, req)
+		if err == nil {
+			g.observeQuota(resp.Header)
+		}
+		return resp, err
+	}
+	return doProviderGet(ctx, &g.retry, get, req, func(resp *contract.FetchResponse) error {
+		return g.statusError(resp)
+	})
 }
 
 func (g *GitLab) fetch(ctx context.Context, req contract.FetchRequest) (*contract.FetchResponse, error) {
@@ -244,7 +256,19 @@ func (g *GitLab) statusError(resp *contract.FetchResponse) *contract.Error {
 	switch resp.Status {
 	case 401:
 		return NewError(contract.ClassAuth, "provider", code, false, "autorización rechazada", nil)
-	case 403, 429:
+	case 403:
+		// GitLab señala throttling con 429, no con 403. Un 403 es acceso denegado
+		// (proyecto privado/borrado o bloqueo), no cuota: no agota el proveedor.
+		if resp.Header.Get("RateLimit-Remaining") == "0" {
+			g.mu.Lock()
+			g.exhausted = true
+			g.quota.Exhausted = true
+			g.mu.Unlock()
+			return NewError(contract.ClassLimit, "provider", "quota.rate_limited", false,
+				"límite de tasa del proveedor agotado", nil)
+		}
+		return NewError(contract.ClassAuth, "provider", code, false, "autorización rechazada", nil)
+	case 429:
 		g.mu.Lock()
 		g.exhausted = true
 		g.quota.Exhausted = true
