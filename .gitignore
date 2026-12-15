@@ -4,6 +4,10 @@
 # Historial de corridas del scanner (journal: run.json, events.jsonl, summary.json)
 /runs/
 
+# Estado de corridas de descubrimiento (frontier, procedencia, run.json, informes).
+# Contiene fingerprints y URLs redactadas; nunca se versiona.
+/discovery-runs/
+
 # Artefacto de salida por defecto. Contiene URLs completas con credenciales y
 # tokens: nunca debe versionarse. No se excluye la carpeta `odd/` ni `docs/`.
 /ListaIPTV.m3u
