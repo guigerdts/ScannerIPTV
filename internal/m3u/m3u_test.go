@@ -3,8 +3,11 @@ package m3u
 import (
 	"bytes"
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"scanneriptv/internal/contract"
 )
@@ -255,5 +258,67 @@ func TestHeaderAndTrailerDirectivesPreserved(t *testing.T) {
 	}
 	if pl.Header[0].Tag != "#EXTM3U" {
 		t.Errorf("cabecera inesperada: %+v", pl.Header[0])
+	}
+}
+
+// A16: fixture de compatibilidad del contrato de salida M3U. Verifica que el
+// escritor conserva directivas de transporte, atributos, UTF-8 y URLs byte a byte,
+// y excluye la entrada con directiva DRM. La interoperabilidad con un reproductor
+// independiente real sigue pendiente (ver docs/operatividad/a16-contrato-salida-m3u.md).
+func TestA16CompatibilityFixtureRoundTrip(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("testdata", "a16-compat.m3u"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !utf8.Valid(raw) {
+		t.Fatal("el fixture debe ser UTF-8 válido")
+	}
+	pl, err := Parse(bytes.NewReader(raw), contract.ParseOptions{})
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if len(pl.Channels) != 3 {
+		t.Fatalf("canales = %d", len(pl.Channels))
+	}
+	var out bytes.Buffer
+	if err := (Writer{}).Write(context.Background(), &out, pl.Channels); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	got := out.String()
+	if !utf8.ValidString(got) {
+		t.Fatal("salida no UTF-8")
+	}
+	for _, want := range []string{
+		"#EXTVLCOPT:http-user-agent=Mozilla/5.0",
+		"#EXTHTTP:{\"Referer\":\"https://ref.example/x\",\"X-Api-Key\":\"clave-no-secreta\"}",
+		"#EXTGRP:Deportes",
+		`tvg-id="canal1"`,
+		`tvg-name="Canal Uno"`,
+		`tvg-logo="https://img.example/1.png"`,
+		`group-title="Deportes"`,
+		"Canal Uno — Español",
+		"http://stream.example/live/1.ts?token=abc&x=1",
+		"https://cdn.example/live/3.m3u8",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("falta %q en la salida:\n%s", want, got)
+		}
+	}
+	// Orden: directivas antes de la URL de su entrada.
+	firstURL := strings.Index(got, "http://stream.example/live/1.ts")
+	for _, tag := range []string{"#EXTVLCOPT", "#EXTHTTP", "#EXTGRP"} {
+		if i := strings.Index(got, tag); i < 0 || i > firstURL {
+			t.Errorf("%s debe ir antes de la URL (índice %d, URL %d)", tag, i, firstURL)
+		}
+	}
+	if strings.Contains(got, "KODIPROP") || strings.Contains(got, "stream.example/drm/2.ts") {
+		t.Fatalf("la entrada DRM no debe exportarse:\n%s", got)
+	}
+	n, err := Verify(strings.NewReader(got), true)
+	if err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	if n != 2 {
+		t.Fatalf("Verify entradas = %d, se esperaban 2 exportables", n)
 	}
 }

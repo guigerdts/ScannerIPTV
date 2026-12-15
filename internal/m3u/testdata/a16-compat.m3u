@@ -1,0 +1,11 @@
+#EXTM3U
+#EXTVLCOPT:http-user-agent=Mozilla/5.0
+#EXTHTTP:{"Referer":"https://ref.example/x","X-Api-Key":"clave-no-secreta"}
+#EXTGRP:Deportes
+#EXTINF:-1 tvg-id="canal1" tvg-name="Canal Uno" tvg-logo="https://img.example/1.png" group-title="Deportes",Canal Uno — Español
+http://stream.example/live/1.ts?token=abc&x=1
+#KODIPROP:inputstream.adaptive.license_key=https://lic.example/key
+#EXTINF:-1,Cifrado
+http://stream.example/drm/2.ts
+#EXTINF:-1,Sin directivas
+https://cdn.example/live/3.m3u8
