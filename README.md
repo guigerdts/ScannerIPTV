@@ -42,16 +42,19 @@ Estado real, sin ambigüedad:
 - **Implementado y probado localmente:** la capa de análisis/validación/consolidación/exportación (L0–L5,
   detección por contenido, parsers, transporte con SSRF, nueve estados, D5, dedupe, journal redactado,
   publicación atómica). Es la mitad "validar" del producto y se conserva intacta.
-- **Implementado y probado localmente, NO operativo:** el motor de descubrimiento autónomo (proveedores,
-  crawler acotado, frontier persistente, extracción de documentos, procedencia, dedupe de fuentes) conforme a
-  `docs/fase-1-bis/` y sus nueve tickets `F2B-00`…`F2B-08`. La suite local está verde, pero ningún proveedor
-  tiene todavía una prueba real autorizada (A-D1): no se presenta como capacidad de producto terminada.
-- **Bloqueado:** W3U sin especificación verificable; A5/A17 sin fuente autorizada; A16 sin reproductor
-  independiente; A-D1 sin implementación ni proveedor real; A-D7 sin fuente descubierta; A-D8 sin fuente real
-  accesible. Cada criterio tiene su propia dependencia; no se mezclan.
+- **Operativo en descubrimiento (2026-12-15):** el motor descubre fuentes sin `--input`, sin lista y sin URL
+  inicial, extrae sus canales, los valida L0–L5 y exporta `ListaIPTV.m3u`. Evidencia real: 3 repositorios
+  expandidos y 2677 canales extraídos en la primera corrida; 3 canales `FUNCIONAL` con L5 (`advance.ok`)
+  exportados en la segunda y reproducidos en una tercera. Ver
+  [`docs/operatividad/2026-12-15-informe-operatividad-descubrimiento.md`](docs/operatividad/2026-12-15-informe-operatividad-descubrimiento.md).
+  **A-D1, A-D7 y A-D8 cumplidos con evidencia real.**
+- **Limitación de alcance, no de autonomía:** la disponibilidad de los canales públicos varía; `unstable` no
+  se exporta. El tope `max_channels` es first-come y el informe expone extraídos frente a entregados.
+- **Abierto y separado:** W3U sin especificación verificable; A-D9 (derechos de redistribución) sin declarar;
+  A16 sin reproductor independiente; A5/A17 en su propia dependencia. Cada criterio conserva su evidencia.
 - **"Autónomo" cubre dos sentidos que aquí se distinguen:** *autonomía de ejecución* (sin backend propio,
-  local) y *autonomía de descubrimiento* (busca fuentes por sí mismo). La primera está implementada; la
-  segunda está diseñada y no implementada.
+  local) y *autonomía de descubrimiento* (busca fuentes por sí mismo). Ambas están implementadas y la segunda
+  tiene evidencia real; ninguna se declara más allá de lo observado.
 - La versión normativa anterior (validador de fuentes aportadas) se conserva verbatim en
   [`docs/historico/SPEC-v1-original-2026-12-13.md`](docs/historico/SPEC-v1-original-2026-12-13.md)
   (sha256 `6da42f65…3790`). No fue un fracaso: cumplió su especificación.
@@ -112,7 +115,7 @@ Cada principio se traduce en una condición comprobable, no en una intención:
 |---|---|
 | Completitud | El sistema cubre ingesta, detección, parsing, validación multimedia, clasificación y exportación. Un entregable que solo verifica URLs no cumple. |
 | Autonomía de ejecución | Se ejecuta sin backend propio ni servicio cloud obligatorio; solo requiere red hacia las fuentes. |
-| Autonomía de descubrimiento | Encuentra fuentes sin que el usuario aporte una lista; la entrada manual es semilla complementaria, no requisito. Implementada localmente, **no operativa** hasta evidencia real de proveedores (A-D1). |
+| Autonomía de descubrimiento | Encuentra fuentes sin que el usuario aporte una lista; la entrada manual es semilla complementaria, no requisito. **Operativa con evidencia real (2026-12-15):** descubre repositorios, expande su árbol a listas raw, extrae canales y los valida L0–L5 (A-D1, A-D7, A-D8). A-D9/A16 abiertos. |
 | Independencia | No importa, modifica ni depende de otra aplicación IPTV. Los reproductores son herramientas de prueba externas. |
 | Automatización | De fuente a `ListaIPTV.m3u` sin intervención por canal. |
 | Veracidad | Ningún canal se declara funcional por DNS, TCP o HTTP 200. Requiere evidencia multimedia (§9). |
@@ -474,9 +477,11 @@ Estado actual: Fase 0 cerrada y ratificada (D1–D8). Fase 1 entregada, corregid
 el propietario el 2026-12-13** (evidencia primaria en `SPEC.md` §24: mensaje del propietario de las 21:21:27
 que declara la aprobación formal y abre Fase 2). Fase 2 implementada y con suite verde (`go test ./...`,
 `go vet`, `gofmt`), **pendiente de revisión del usuario**. Fase 1 bis entregada y **aprobada por el
-propietario el 2026-12-14**; Fase 2 bis (motor de descubrimiento) implementada localmente y **con evidencia
-real parcial de proveedores** (`F2B-09`, 2026-12-15): GitHub y GitLab responden contra sus APIs públicas,
-pero el rastreo real no produjo todavía un canal reproducible (A-D7 sigue abierto). El
+propietario el 2026-12-14**; Fase 2 bis (motor de descubrimiento) implementada y **operativa en
+descubrimiento desde el 2026-12-15** (`F2B-10`, Fase 4): sin `--input`, sin lista y sin URL inicial descubrió
+repositorios reales, expandió su árbol, extrajo 2291 canales y validó 3 con L5 (`advance.ok`), exportando
+`ListaIPTV.m3u`; A-D1, A-D7 y A-D8 quedan **cumplidos con evidencia real**. A-D9 (derechos), A16
+(reproductor) y W3U siguen abiertos y son independientes. El
 repositorio está publicado en GitHub como `guigerdts/ScannerIPTV`
 (público desde 2026-12-14, rama `main`, commit inicial `0e01abe`). `.gitignore` excluye `bin/`, `runs/`,
 `ListaIPTV.m3u`, `.codegraph/` y los temporales de compilación y pruebas. Los informes de `docs/auditoria/`
@@ -546,7 +551,7 @@ conservan el estado histórico del momento en que se escribieron (rama `master`,
 - **Salida:** base ejecutable con contratos de Fase 1. W3U sigue **pendiente** (no soportado, no borrado);
   Stalker/MAG y DRM siguen fuera de alcance. Fase 2 **pendiente de revisión del usuario**, no aprobada.
 
-### Fase 2 bis — Motor de descubrimiento (implementado localmente, no operativo)
+### Fase 2 bis — Motor de descubrimiento (implementado; operativo en descubrimiento desde Fase 4)
 
 - [x] `F2B-00` … `F2B-08`: siete ejes y máquina de estados, contrato de proveedores, crawler acotado con
   `robots.txt` incondicional, extractor, frontier persistente, procedencia, ingesta y CLI `discover`.
@@ -579,13 +584,34 @@ conservan el estado histórico del momento en que se escribieron (rama `master`,
   `iptv-org/iptv`). Corrida autónoma real acotada (sin `--input`): 2 proveedores, 16 consultas, 8
   candidatos, 4 documentos HTML rastreados, **0 canales**; las páginas de repositorio no son listas.
 - [x] Reanudación real verificada sobre una corrida anterior: 0 documentos re-descargados, mismo informe.
-- [ ] E2E con fuente y canal **descubiertos en Internet** (A-D7). Sigue **abierto**: el rastreo real alcanzó
-  documentos, no listas reproducibles. No se declara cumplido.
-- **Estado:** implementado y probado localmente; **NO operativo** como capacidad de producto. GitHub y
-  GitLab están implementados contra sus APIs públicas, sin credenciales ni scraping; la autonomía de
-  descubrimiento no está validada con fuentes reales.
+- [x] E2E con fuente y canal **descubiertos en Internet** (A-D7). **Cumplido el 2026-12-15** (Fase 4):
+  2291 canales extraídos de `Free-TV/IPTV/playlist.m3u8` y documentos vecinos, con URL íntegra; 48 entregados
+  al validador. Evidencia: `docs/operatividad/2026-12-15-informe-operatividad-descubrimiento.md`.
+- **Estado:** implementado; **operativo en descubrimiento desde Fase 4**. La ruta real es el árbol del
+  repositorio por API, no su página HTML. GitHub y GitLab contra sus APIs públicas, sin credenciales ni
+  scraping; fallo de árbol cae al rastreo HTML sin perder el candidato.
 - **Evidencia:** `odd/tasks/fase-2-bis-motor-descubrimiento.md` (T1–T10, Log L1–L12),
-  `docs/fase-1-bis/11-tickets.md`, `internal/{config,cli,discovery,app,e2e}`.
+  `odd/tasks/fase-4-operatividad-descubrimiento.md`, `docs/fase-1-bis/11-tickets.md`,
+  `internal/{config,cli,discovery,app,e2e}`.
+
+### Fase 4 — Operatividad real del descubrimiento (2026-12-15)
+
+- [x] `RepositoryLister` aditivo: GitHub `git/trees?recursive=1`, GitLab `repository/tree` paginada
+  (`X-Next-Page`); solo la raíz `owner/repo`; orden determinista; tope de archivos.
+- [x] Fallback: un fallo del árbol no pierde el candidato (vuelve al rastreo HTML).
+- [x] Cotas configurables `discovery.max_repositories`, `max_repository_files`, `max_channels`; informe con
+  `candidates[].tree`, `totals.repositories`, `totals.channels_extracted`.
+- [x] Corrida autónoma real 1: 3 repositorios, 12 documentos, 2677 canales extraídos, 0 funcionales (L4/L5
+  fallaron por motivos reales de stream).
+- [x] Corrida autónoma real 2: 2 repositorios, 2291 canales extraídos, 48 entregados, **3 `FUNCIONAL` con L5
+  (`advance.ok`)**, `ListaIPTV.m3u` con 3 entradas (`#EXTINF`), salida 0.
+- [x] Corrida 3 de reproducibilidad: mismas fuentes, 2 `FUNCIONAL` + 1 `unstable` (liveness externa), 2
+  exportados; `unstable` no se exporta (D5).
+- [x] `--resume` real: frontier reabierto, 0 documentos re-descargados, 114 candidatos recomputados URL-blind.
+- [x] Suite: `CGO_ENABLED=0 go test ./... -count=1` verde (22 paquetes), `go vet` limpio, `gofmt` limpio.
+- **A-D1, A-D7 y A-D8 cumplidos con evidencia real.** A-D9, A16 y W3U siguen abiertos.
+- **Evidencia:** `docs/operatividad/2026-12-15-informe-operatividad-descubrimiento.md`,
+  `docs/operatividad/extension-contrato-fase-4.md`, `docs/operatividad/herramientas-verificadas.md`.
 
 ### Fase 3 — Pruebas reales
 
@@ -663,19 +689,22 @@ Ninguno se marca sin evidencia reproducible.
 
 ### 15.1 Criterios de descubrimiento (v2)
 
-- [ ] **A-D1 Descubrimiento real** — descubre ≥ 1 fuente IPTV real con un **proveedor real permitido**, sin
-  `--input` y sin mock. Evidencia: proveedor, consulta, fecha, referencia pública, URL extraída y resultado
-  de detección. **`BLOQUEADO`** por ausencia de código y de proveedor real ejecutable. No se cierra con mocks,
-  ni con una lista aportada, ni exigiendo derechos de redistribución.
+- [x] **A-D1 Descubrimiento real** — **CUMPLIDO 2026-12-15.** Descubrió fuentes IPTV reales con proveedores
+  reales permitidos (`github`, `gitlab`), sin `--input` y sin mock. Evidencia: consultas `iptv-org iptv`/
+  `free-tv`, fecha 2026-12-15, referencia pública `Free-TV/IPTV` (también `iptv-org/iptv`, `artxia/FreedTV`,
+  `vbskycn/iptv`), URL raw extraída y detectada como `playlist_m3u`. Informe:
+  `docs/operatividad/2026-12-15-informe-operatividad-descubrimiento.md`.
 - [ ] A-D2 Expande referencias hasta el límite y se detiene con motivo registrado
 - [ ] A-D3 Distingue y registra H1–H9 sin colapsarlos
 - [ ] A-D4 Respeta `robots.txt`/ToS y no evade controles
 - [ ] A-D5 Conserva procedencia y descartes redactados
 - [ ] A-D6 Solo exporta canales descubiertos con L5 bajo D5
-- [ ] **A-D7 Extracción real** — canales extraídos de una fuente descubierta parseable, con URL íntegra
-- [ ] **A-D8 Validación multimedia real** — L5 con avance sobre bytes de una fuente a la que el operador está
-  autorizado a acceder (no exige permiso de redistribución)
-- [ ] **A-D9 Derechos** — condiciones registradas; no se exporta sin permiso de redistribución
+- [x] **A-D7 Extracción real** — **CUMPLIDO 2026-12-15.** 2291 canales extraídos de una fuente descubierta
+  parseable (`Free-TV/IPTV/playlist.m3u8` y documentos vecinos), con URL íntegra; 48 entregados al validador.
+- [x] **A-D8 Validación multimedia real** — **CUMPLIDO 2026-12-15.** L5 con avance sobre bytes reales
+  (`advance.ok`, parser propio) en 3 canales públicos accesibles sin evasión; 2 en la corrida de
+  reproducibilidad. No exige permiso de redistribución.
+- [ ] **A-D9 Derechos** — condiciones registradas; no se exporta sin permiso de redistribución. **ABIERTO.**
 
 **Independencia:** descubrimiento (A-D1), extracción (A-D7), validación (A-D8), reproductor (A16) y derechos
 (A-D9) son criterios separados. Un fallo en uno no se presenta como resultado de otro.
@@ -819,3 +848,22 @@ presión de memoria/swap del entorno, así que los valores son de referencia loc
 Las mediciones previas con `-benchtime=3x` (~38.8 ms/op) no son comparables: muy pocas iteraciones, caché
 caliente y sin presión de GC. No se optimizó nada: no hay evidencia que justifique cambiar `media_procs` ni el
 diseño. `BenchmarkParseLargePlaylist` y `BenchmarkVerifyOutput` se conservan sin cambios.
+
+### 19.4 Riesgos residuales conocidos de Fase 4
+
+- **Tope `max_channels` first-come.** La primera lista que llega consume el presupuesto de entrega; los
+  documentos posteriores cuentan como extraídos pero no entregan canales. No es silencioso:
+  `totals.channels_extracted` vs. `totals.channels` queda en el informe. Selección por calidad sigue fuera de
+  alcance y no se simula.
+- **Cuota de proveedor.** GitHub core `60/h` y search `10/min` sin credenciales limitan corridas grandes; la
+  corrida usa topes y degradación explícita. No se usan credenciales ni se evade la cuota.
+- **Liveness externa.** Los canales públicos cambian entre corridas; `unstable` refleja la segunda ventana y
+  nunca se exporta. La reproducibilidad demostrada es de descubrimiento y política, no de disponibilidad
+  eterna de un canal.
+- **Solo la raíz del repositorio se expande.** Una URL de subpágina no se trata como repositorio; sigue el
+  rastreo HTML normal. Un repositorio sin `.m3u`/`.m3u8` en su árbol no aporta listas.
+- **`--resume` reconsulta proveedores.** D6 prohíbe persistir URLs completas; el frontier guarda fingerprints
+  y la reanudación recomputa `task_id`. Reabre el estado y salta tareas terminales, no reproduce por sí sola
+  la lista de candidatos sin red.
+- **Derechos (A-D9).** No se declara permiso de redistribución de las listas públicas; la exportación es
+  local y A-D9 sigue abierto. A16 requiere un reproductor independiente ausente en este entorno.

@@ -74,6 +74,9 @@ Grupo nuevo `discovery.*` (separado de los grupos de validación de F1):
 | `discovery.max_documents_per_provider` | int | 200 | propuesta |
 | `discovery.max_documents_per_domain` | int | 50 | propuesta |
 | `discovery.max_hosts` | int | 100 | propuesta |
+| `discovery.max_repositories` | int | 8 | **Fase 4 (aditivo)**: repositorios expandidos por árbol; ver `docs/operatividad/extension-contrato-fase-4.md` |
+| `discovery.max_repository_files` | int | 50 | **Fase 4 (aditivo)**: listas tomadas de cada árbol |
+| `discovery.max_channels` | int | 50 | **Fase 4 (aditivo)**: canales entregados al validador; `totals.channels_extracted` conserva el total |
 | `discovery.concurrency` | int | 8 | propuesta |
 | `discovery.per_host` | int | 2 | propuesta |
 | `discovery.request_timeout` | duración | 10s | propuesta |

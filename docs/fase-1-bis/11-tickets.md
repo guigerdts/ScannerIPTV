@@ -162,6 +162,27 @@ propietario del 2026-12-15.** Hasta esa orden no existían `F2B-09` ni posterior
 - **Finalización**: suite verde, proveedor real ejecutado con evidencia, `--resume` verificado. A-D1 parcial
   y A-D7 abierto no bloquean el cierre del ticket: bloquean la declaración de capacidad operativa.
 
+### F2B-10 — Descubrimiento operativo por árbol de repositorio (Fase 4, 2026-12-15)
+
+- **Objetivo**: que `discover` sin `--input` llegue a listas reales expandiendo el árbol de
+  un repositorio descubierto, no su página HTML, y acote la validación.
+- **Entradas**: candidatos-repositorio de GitHub/GitLab; `discovery.max_repositories`,
+  `discovery.max_repository_files`, `discovery.max_channels`.
+- **Salidas**: candidatos raw `.m3u`/`.m3u8`, `candidates[].tree`,
+  `totals.repositories`, `totals.channels_extracted`.
+- **Invariantes**: fallo de árbol ⇒ fallback HTML (nunca se pierde el candidato); orden
+  determinista; `contract.State` sin cambios; D5/D6 intactos; sin credenciales ni scraping.
+- **Pruebas**: `TestGitHubListRepository`, `TestGitHubListRepositoryCapsFiles`,
+  `TestGitLabListRepositoryPaginates`, `TestGitHubListRepositoryError`,
+  `TestRunExpandsRepositoryTree`, `TestRunFallsBackWhenTreeFails`,
+  `TestRunCapsDiscoveredChannels`; corrida autónoma real y reproducibilidad.
+- **Dependencias**: F2B-02…09.
+- **Riesgos**: confundir HTTP 200 con L5; tope first-come; cuota de proveedor.
+- **Finalización**: suite verde y corridas reales con L5. Evidencia:
+  `docs/operatividad/2026-12-15-informe-operatividad-descubrimiento.md`. **A-D1, A-D7 y
+  A-D8 cumplidos con evidencia real (2026-12-15)**; A-D9 (derechos) y A16 (reproductor)
+  siguen abiertos y son independientes.
+
 ## 4. Tickets de dependencia (requieren ratificación del propietario)
 | Ticket | Acción | Justificación |
 |---|---|---|
