@@ -14,7 +14,7 @@ propietario. Ningún ADR de este documento está aprobado salvo que se indique.
 - **Decisión**: JSONL append-only + snapshot + compactación, stdlib, escritura atómica.
 - **Alternativas**: SQLite/Bolt (rechazada sin medición); base de datos embebida (rechazada).
 - **Consecuencias**: cero dependencias; reevaluación solo con medición de F2 bis.
-- **Estado**: **Aceptada técnicamente**; ratificación de cierre **pendiente de aprobación**.
+- **Estado**: **RATIFICADO** por el propietario (2026-12-14).
 
 ## ADR-002 — Familia `golang.org/x` para HTML, charset e IDN (PR-02, PR-03, PR-08)
 
@@ -24,7 +24,7 @@ propietario. Ningún ADR de este documento está aprobado salvo que se indique.
 - **Evidencia**: `x/net v0.65.0` (2026-12-09), BSD-3 redistribuible, sin CGO; `charset` arrastra `x/text`
   por `encoding.Encoding`; `html` importado por 12.900 módulos.
 - **Consecuencias**: dos entradas nuevas en `go.mod` (ratificar en DEP-01/02); tres paquetes, un módulo.
-- **Estado**: **Aceptada técnicamente**; adición de dependencias **pendiente de aprobación**.
+- **Estado**: **Aceptada técnicamente**. DEP-01/DEP-02 se tratan durante la implementación de F2 bis cuando sean necesarias (orden maestra 2026-12-14).
 
 ## ADR-003 — `SourceProcessingState` derivado de la máquina G
 
@@ -32,7 +32,7 @@ propietario. Ningún ADR de este documento está aprobado salvo que se indique.
 - **Decisión**: G es el único estado persistido; B se calcula con `projectB(G,C)`; eventos mueven G.
 - **Alternativas**: persistir B (rechazada: estado duplicado y divergente).
 - **Consecuencias**: elimina triple vocabulario; exige prueba exhaustiva (G,C)→B.
-- **Estado**: **Pendiente de aprobación** (cambia el modelo de estados).
+- **Estado**: **RATIFICADO** por el propietario (2026-12-14).
 
 ## ADR-004 — Procedencia en almacén propio; journal D6 intacto
 
@@ -46,7 +46,7 @@ propietario. Ningún ADR de este documento está aprobado salvo que se indique.
 - **Contexto**: F0A decía 4 niveles (con entorno); F1 v1 decía 3 (sin entorno).
 - **Decisión**: `CLI > entorno > archivo > default`, ratificado por la orden S20; aplica a `discover`.
 - **Consecuencias**: `IPTVSCAN_DISCOVERY_*`; secretos por variable/token-file, nunca flag/config.
-- **Estado**: **Aceptada** (la orden del propietario la fija explícitamente).
+- **Estado**: **RATIFICADO** previamente (S20); no se reabre.
 
 ## ADR-006 — Frontier `0600`; cifrado AES-GCM opt-in no adoptado (PR-07)
 
@@ -62,14 +62,14 @@ propietario. Ningún ADR de este documento está aprobado salvo que se indique.
   distinto solo para el informe. Sin campo nuevo en `SourceID`.
 - **Alternativas**: campo `Provider/Query/Document` en `SourceID` (rechazada: rompe `m3u`/`journal`/`app`).
 - **Consecuencias**: procedencia por huella; `contract` no gana campos.
-- **Estado**: **Pendiente de aprobación** (toca un tipo congelado).
+- **Estado**: **RATIFICADO** por el propietario (2026-12-14).
 
 ## ADR-008 — Seis máquinas de dominio + una operativa
 
 - **Contexto**: F0A dice «seis» pero la de crawl es una séptima constatable.
 - **Decisión**: A–F dominio, G operativa; «seis» se mantiene para dominio; G deja de ser huérfana.
 - **Consecuencias**: `CrawlState` como enum declarado (`01` §4.G).
-- **Estado**: **Pendiente de aprobación**.
+- **Estado**: **RATIFICADO** por el propietario (2026-12-14).
 
 ## ADR-009 — robots.txt incondicional; sin clave de configuración
 
@@ -87,17 +87,41 @@ propietario. Ningún ADR de este documento está aprobado salvo que se indique.
 
 ---
 
+## Registro de ratificación del propietario
+
+**Fecha:** 2026-12-14. **Autoridad:** propietario del proyecto, mediante la «Orden maestra — ratificación ADR y
+ejecución de Fase 2 bis» (2026-12-14). **Trazabilidad:** `15-cierre-contractual` §13 y sesión ODD del
+2026-12-14.
+
+| ADR | Resolución |
+|---|---|
+| ADR-001 | RATIFICADO |
+| ADR-002 | Aceptado técnicamente; DEP-01/DEP-02 se tratan durante la implementación |
+| ADR-003 | RATIFICADO |
+| ADR-004 | Aceptado técnicamente |
+| ADR-005 | RATIFICADO previamente; no reabrir |
+| ADR-006 | Aceptado técnicamente |
+| ADR-007 | RATIFICADO |
+| ADR-008 | RATIFICADO |
+| ADR-009 | Aceptado técnicamente |
+| ADR-010 | Aceptado técnicamente |
+
+Las ratificaciones habilitan la implementación de F2 bis desde `F2B-00`. No convierten las decisiones
+«aceptadas técnicamente» en ratificadas.
+
+---
+
 ## Índice de estados
 
 | ADR | Decisión | Estado |
 |---|---|---|
-| 001 | JSONL frontier | Aceptada técnicamente (ratificación pendiente) |
-| 002 | x/net + x/text | Aceptada técnicamente (dependencias pendientes) |
-| 003 | B derivado de G | Pendiente de aprobación |
+| 001 | JSONL frontier | RATIFICADO (2026-12-14) |
+| 002 | x/net + x/text | Aceptada técnicamente; DEP-01/02 durante implementación |
+| 003 | B derivado de G | RATIFICADO (2026-12-14) |
 | 004 | Procedencia en almacén propio | Aceptada técnicamente |
-| 005 | Precedencia 4 niveles | Aceptada |
+| 005 | Precedencia 4 niveles | RATIFICADO previamente (S20); no reabrir |
 | 006 | Frontier 0600 | Aceptada técnicamente |
-| 007 | `SourceDiscovered` | Pendiente de aprobación |
-| 008 | 6+1 máquinas | Pendiente de aprobación |
+| 007 | `SourceDiscovered` | RATIFICADO (2026-12-14) |
+| 008 | 6+1 máquinas | RATIFICADO (2026-12-14) |
 | 009 | robots incondicional | Aceptada técnicamente |
 | 010 | `exported` tras rename | Aceptada técnicamente |

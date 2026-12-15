@@ -11,7 +11,10 @@ get wrong.
 Autonomous IPTV source discovery and validation system (`SPEC.md` v2): discover public IPTV sources on the
 Internet by itself (providers, bounded crawler, persistent frontier, provenance), extract channels, validate
 actual media, and emit a cleaned M3U. Manual file/URL/Xtream input is a complementary seed, never a
-prerequisite. The discovery layer is **designed, not implemented** (`docs/fase-0-ampliada/`); the
+prerequisite. The discovery layer is **implemented locally and tested, but NOT operational**: the public
+provider APIs answer real queries (A-D1 partial, 2026-12-15), but no discovered source has yielded a
+reproducible channel yet (A-D7 open), so it is never presented as a finished product capability. Its
+contracts live in `docs/fase-1-bis/` and its engine in `internal/discovery/` + `iptvscan discover`; the
 validation/consolidation/export half is implemented and tested locally. It is not a player, not an HTTP
 availability checker, and not a module of any external IPTV app. Must run on Ubuntu/aarch64 inside Termux
 with no cloud backend of our own.
@@ -62,13 +65,16 @@ with no cloud backend of our own.
 - Randomness: an identifier with security implications must propagate `crypto/rand` failure as an explicit
   error; never fall back to a constant or `math/rand`. Tests inject a controllable reader (normal, error,
   short read, distinct IDs).
-- Discovery scope: `SPEC.md` v2 (§1, §5, §9) defines autonomous discovery as the product's core, and the
-  discovery layer is designed in `docs/fase-0-ampliada/`. It is **not implemented**: never claim providers,
-  crawling, source search, frontier or provenance as working. Do not write discovery code, add dependencies
-  or change executable interfaces without a separate owner order. The implemented product remains a
-  validator of user-supplied sources (file, URL, Xtream) for the manual mode. Treat "autonomous" in
-  execution contexts as *local execution without our own backend*, and in product contexts as *autonomous
-  discovery*; always state which one you mean.
+- Discovery scope: `SPEC.md` v2 (§1, §5, §9) defines autonomous discovery as the product's core. The engine
+  exists in `internal/discovery/` and `iptvscan discover` (tickets `F2B-00`…`F2B-09`, `docs/fase-1-bis/`),
+  with local tests and a documented CLI/config contract. It is **not operational**: never claim providers,
+  crawling, source search, frontier or provenance as validated against the real Internet until an authorized
+  real-provider run exists (A-D1). Public provider APIs answering is not the same as a validated discovered
+  source: `A-D1` is partial and `A-D7` stays open. Do not add new dependencies, change executable interfaces, or widen
+  discovery scope without a separate owner order. The implemented product still validates user-supplied
+  sources (file, URL, Xtream) for the manual mode. Treat "autonomous" in execution contexts as *local
+  execution without our own backend*, and in product contexts as *autonomous discovery*; always state which
+  one you mean.
 
 ## Output contract
 

@@ -9,8 +9,9 @@ Una unidad por contrato (`S8`): identificador, objetivo, entradas, salidas, inte
 invariantes, pruebas de aceptación, dependencias, riesgos y criterio de finalización. Orden por dependencia:
 dominio → proveedores → crawler/extractor → frontier/procedencia → integración → CLI.
 
-**Inventario cerrado: 9 tickets (`F2B-00`…`F2B-08`).** No existen `F2B-09` ni posteriores; cualquier
-referencia a «once tickets» u otro conteo era un error. Este listado es la única fuente de tickets.
+**Inventario: 9 tickets ratificados (`F2B-00`…`F2B-08`) más `F2B-09`, añadido por la orden maestra del
+propietario del 2026-12-15.** Hasta esa orden no existían `F2B-09` ni posteriores; cualquier referencia a
+«once tickets» u otro conteo anterior era un error. Este listado es la única fuente de tickets.
 
 ## 2. Tabla resumen
 
@@ -25,6 +26,7 @@ referencia a «once tickets» u otro conteo era un error. Este listado es la ún
 | F2B-06 | Procedencia + dedupe por eje | F2B-01, F2B-05 | T-PRV-PROV-01…12 |
 | F2B-07 | Integración: `Ingest` + `SourceDiscovered` | F2B-04, F2B-06 | T-INT-01…08 |
 | F2B-08 | CLI `discover` + config `discovery.*` | F2B-02…07 | T-CLI-01…10 |
+| F2B-09 | Motor autónomo real: consultas, GitLab, BFS, `--resume`/`--report`/`--provider`, validación y export | F2B-02…08 | T-QRY-01…03, T-PRV-01b…06b, T-BFS-01, T-RES-01/02, T-REAL-01/02, T-AUTO-01 |
 
 ## 3. Tickets detallados
 
@@ -143,8 +145,24 @@ referencia a «once tickets» u otro conteo era un error. Este listado es la ún
 - **Riesgos**: cambiar el CLI de validación; prohibido.
 - **Finalización**: T-CLI verdes; `scan`/`xtream`/`version` sin cambios.
 
-## 4. Tickets de dependencia (requieren ratificación del propietario)
+### F2B-09 — Motor autónomo real (orden maestra 2026-12-15)
 
+- **Objetivo**: que `discover` funcione sin `--input`, sin lista y sin URL inicial, con proveedores
+  múltiples reales, BFS efectivo sobre la frontier, reanudación, informe y exportación validada.
+- **Entradas**: semillas opcionales (`discovery.seeds`), configuración `discovery.*`, proveedores
+  declarados (`github`, `gitlab`).
+- **Salidas**: candidatos, documentos, fuentes, canales; `report.json`; `ListaIPTV.m3u` vía el validador.
+- **Invariantes**: ningún veredicto nace en el descubrimiento (L0–L5 solo en `internal/app`); D5 y D6
+  intactos; `contract.State` sin cambios; frontier URL-blind; robots incondicional; SSRF con pin-DNS.
+- **Pruebas**: T-QRY-01…03, T-PRV-01b…06b, T-BFS-01, T-RES-01/02, T-REAL-01/02 (gated por
+  `IPTVSCAN_REAL_NETWORK=1`), T-AUTO-01 (`internal/e2e/autonomous_test.go`).
+- **Dependencias**: F2B-02…08.
+- **Riesgos**: confundir «proveedor responde» con «fuente operativa»; perseguir URLs completas en disco
+  (prohibido por D6); degradar la autonomía a un solo proveedor.
+- **Finalización**: suite verde, proveedor real ejecutado con evidencia, `--resume` verificado. A-D1 parcial
+  y A-D7 abierto no bloquean el cierre del ticket: bloquean la declaración de capacidad operativa.
+
+## 4. Tickets de dependencia (requieren ratificación del propietario)
 | Ticket | Acción | Justificación |
 |---|---|---|
 | DEP-01 | Añadir `golang.org/x/net` a `go.mod` | `html`, `charset`, `idna` (PR-02,03,08) |

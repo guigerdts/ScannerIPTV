@@ -161,3 +161,42 @@ productor ficticio en el descubrimiento, que sería una interfaz engañosa más 
 | T-CLI-08 | `--dry-run` | No descarga, no escribe frontier |
 | T-CLI-09 | `export.policy` en config | Error: clave desconocida |
 | T-CLI-10 | `discovery.respect_robots` en config | Error: clave desconocida (robots incondicional) |
+
+## 7. Superficie implementada en F2B-09 (2026-12-15)
+
+Esta sección registra lo que el binario **ejecuta hoy**, no una intención. No cambia los contratos de
+arriba: los completa.
+
+```
+iptvscan discover [--config <json>]
+                  [--providers github,gitlab | --provider github ...]
+                  [--out <json> | --report <json>]
+                  [--export <m3u>]
+                  [--dry-run]
+                  [--resume <run_id>]
+                  [--include-warnings | --strict]
+```
+
+- **Sin `--input`, sin lista y sin URL inicial.** Si `discovery.seeds` está vacío, el motor de consultas
+  genera variantes deterministas desde los términos por defecto (`iptv`, `m3u`, `lista iptv`,
+  `iptv playlist`, `xtream codes`, `iptv-org`) y sus formatos (`m3u`, `m3u8`, `playlist`), deduplicadas y
+  acotadas. Con semillas explícitas se usan literalmente, en orden, sin expansión.
+- **Proveedores por defecto**: `github`, `gitlab`. Ambos públicos, sin credenciales ni scraping; un
+  proveedor caído queda `degraded`/`unavailable` y la corrida continúa.
+- **BFS real**: un candidato y una referencia extraída siguen el mismo camino (`admit` → `enqueue` →
+  `drain` → `fetch` → `consumeDocument`). La frontier es la cola persistente; cada desenlace se registra.
+- **`--resume <run_id>`**: reabre `run.json`, exige que el `config_digest` coincida y reutiliza la semilla de
+  backoff. D6 prohíbe persistir URLs completas, así que se **reconsultan los proveedores** y se saltan las
+  tareas ya terminales por `task_id` recomputado. No se leen URLs del disco.
+- **`--report`** es alias de `--out`: la ruta del informe JSON. Por defecto
+  `<state_dir>/<run_id>/report.json`.
+- **Validación y exportación**: los canales descubiertos se añaden (`app.Options.Channels`) al mismo
+  pipeline L0–L5, clasificación, journal y exportación del validador. `--export` fija el M3U; por defecto
+  `export.output` (`ListaIPTV.m3u`). Rige D5 sin excepciones: `FUNCIONAL` por defecto,
+  `--include-warnings` añade `FUNCIONAL CON ADVERTENCIAS`, `--strict` incompatible (exit `2`).
+- **Cero canales no es error**: el descubrimiento informa y termina en `0`; sin canales no hay nada que
+  validar ni exportar.
+
+Pruebas: `internal/discovery/queries_test.go`, `gitlab_test.go`, `run_test.go` (BFS y reanudación),
+`real_network_test.go` (gated por `IPTVSCAN_REAL_NETWORK=1`), `internal/e2e/autonomous_test.go`
+(sin entrada → proveedor → BFS → L5 → M3U exportado) e `internal/cli/discover_test.go`.

@@ -90,16 +90,19 @@ Correcciones aplicadas durante esta verificación (no reescrituras de estilo):
 
 Esta autocorrección queda dentro de las dos rondas permitidas por `S25` (revisión inicial + verificación).
 
-## 7. Listo para aprobación
+## 7. Aprobación del propietario
 
-El propietario debe aprobar o rechazar, en bloque o por ADR:
+**Aprobado y ratificado el 2026-12-14** por el propietario mediante la «Orden maestra — ratificación ADR y
+ejecución de Fase 2 bis»:
 
-1. ADR-003 (B derivado de G), ADR-007 (`SourceDiscovered`), ADR-008 (6+1 máquinas).
-2. Ratificación de dependencias DEP-01 (`x/net`) y DEP-02 (`x/text`).
-3. La precedencia de cuatro niveles (ADR-005) ya ratificada por S20; se informa por trazabilidad.
+1. ADR-003 (B derivado de G), ADR-007 (`SourceDiscovered`) y ADR-008 (6+1 máquinas): **RATIFICADOS**.
+2. ADR-001 (JSONL frontier): **RATIFICADO**.
+3. DEP-01 (`x/net`) y DEP-02 (`x/text`): aceptadas técnicamente; se tratan durante la implementación cuando
+   sean necesarias.
+4. ADR-005: ya ratificado por S20; se informa por trazabilidad, no se reabre.
 
-El detalle de decisiones, correcciones C-01…C-12 y su estado está en `15-cierre-contractual.md`. Cerrar
-documentalmente **no** es aprobación del propietario ni autoriza iniciar F2 bis.
+La implementación de F2 bis comienza por `F2B-00`. El detalle de decisiones y correcciones C-01…C-12 sigue en
+`15-cierre-contractual.md`.
 
 ## 8. Control de integridad (S28)
 

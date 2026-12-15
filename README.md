@@ -42,9 +42,10 @@ Estado real, sin ambigüedad:
 - **Implementado y probado localmente:** la capa de análisis/validación/consolidación/exportación (L0–L5,
   detección por contenido, parsers, transporte con SSRF, nueve estados, D5, dedupe, journal redactado,
   publicación atómica). Es la mitad "validar" del producto y se conserva intacta.
-- **Diseñado / NO implementado:** el descubrimiento autónomo (proveedores, crawler, frontier, parser de
-  documentos, procedencia, dedupe de fuentes). Diseño en
-  [`docs/fase-0-ampliada/`](docs/fase-0-ampliada/README.md).
+- **Implementado y probado localmente, NO operativo:** el motor de descubrimiento autónomo (proveedores,
+  crawler acotado, frontier persistente, extracción de documentos, procedencia, dedupe de fuentes) conforme a
+  `docs/fase-1-bis/` y sus nueve tickets `F2B-00`…`F2B-08`. La suite local está verde, pero ningún proveedor
+  tiene todavía una prueba real autorizada (A-D1): no se presenta como capacidad de producto terminada.
 - **Bloqueado:** W3U sin especificación verificable; A5/A17 sin fuente autorizada; A16 sin reproductor
   independiente; A-D1 sin implementación ni proveedor real; A-D7 sin fuente descubierta; A-D8 sin fuente real
   accesible. Cada criterio tiene su propia dependencia; no se mezclan.
@@ -111,7 +112,7 @@ Cada principio se traduce en una condición comprobable, no en una intención:
 |---|---|
 | Completitud | El sistema cubre ingesta, detección, parsing, validación multimedia, clasificación y exportación. Un entregable que solo verifica URLs no cumple. |
 | Autonomía de ejecución | Se ejecuta sin backend propio ni servicio cloud obligatorio; solo requiere red hacia las fuentes. |
-| Autonomía de descubrimiento | Encuentra fuentes sin que el usuario aporte una lista; la entrada manual es semilla complementaria, no requisito. Diseñada, **no implementada** en esta versión. |
+| Autonomía de descubrimiento | Encuentra fuentes sin que el usuario aporte una lista; la entrada manual es semilla complementaria, no requisito. Implementada localmente, **no operativa** hasta evidencia real de proveedores (A-D1). |
 | Independencia | No importa, modifica ni depende de otra aplicación IPTV. Los reproductores son herramientas de prueba externas. |
 | Automatización | De fuente a `ListaIPTV.m3u` sin intervención por canal. |
 | Veracidad | Ningún canal se declara funcional por DNS, TCP o HTTP 200. Requiere evidencia multimedia (§9). |
@@ -472,8 +473,11 @@ ratificado de cada decisión se mantiene.
 Estado actual: Fase 0 cerrada y ratificada (D1–D8). Fase 1 entregada, corregida (B1–B12) y **aprobada por
 el propietario el 2026-12-13** (evidencia primaria en `SPEC.md` §24: mensaje del propietario de las 21:21:27
 que declara la aprobación formal y abre Fase 2). Fase 2 implementada y con suite verde (`go test ./...`,
-`go vet`, `gofmt`), **pendiente de revisión del usuario**. Fase 0 ampliada **diseñada** (documentación;
-descubrimiento NO implementado). El repositorio está publicado en GitHub como `guigerdts/ScannerIPTV`
+`go vet`, `gofmt`), **pendiente de revisión del usuario**. Fase 1 bis entregada y **aprobada por el
+propietario el 2026-12-14**; Fase 2 bis (motor de descubrimiento) implementada localmente y **con evidencia
+real parcial de proveedores** (`F2B-09`, 2026-12-15): GitHub y GitLab responden contra sus APIs públicas,
+pero el rastreo real no produjo todavía un canal reproducible (A-D7 sigue abierto). El
+repositorio está publicado en GitHub como `guigerdts/ScannerIPTV`
 (público desde 2026-12-14, rama `main`, commit inicial `0e01abe`). `.gitignore` excluye `bin/`, `runs/`,
 `ListaIPTV.m3u`, `.codegraph/` y los temporales de compilación y pruebas. Los informes de `docs/auditoria/`
 conservan el estado histórico del momento en que se escribieron (rama `master`, 0 commits).
@@ -541,6 +545,47 @@ conservan el estado histórico del momento en que se escribieron (rama `master`,
   Fase 2. `make race` está **bloqueado por entorno** (`-race` no soportado en `android/arm64`).
 - **Salida:** base ejecutable con contratos de Fase 1. W3U sigue **pendiente** (no soportado, no borrado);
   Stalker/MAG y DRM siguen fuera de alcance. Fase 2 **pendiente de revisión del usuario**, no aprobada.
+
+### Fase 2 bis — Motor de descubrimiento (implementado localmente, no operativo)
+
+- [x] `F2B-00` … `F2B-08`: siete ejes y máquina de estados, contrato de proveedores, crawler acotado con
+  `robots.txt` incondicional, extractor, frontier persistente, procedencia, ingesta y CLI `discover`.
+- [x] `F2B-09` (orden maestra 2026-12-15): motor de consultas determinista, proveedor GitLab, BFS real sobre
+  la frontier, `--resume`, `--report`, `--provider`, y validación/exportación de los canales descubiertos.
+- [x] Motor de consultas: sin semillas genera variantes acotadas y deterministas desde términos IPTV
+  (`iptv`, `m3u`, `lista iptv`, `iptv playlist`, `xtream codes`, `iptv-org`) y sus formatos; con semillas
+  explícitas se usan literalmente. Nada de consultas infinitas ni de resultados distorsionados.
+- [x] Proveedor GitLab (`/api/v4/projects`) independiente de GitHub: sin credenciales, cuota observada por
+  cabeceras, degradación explícita. Proveedor sin credencial o caído es `unavailable`/`degraded` y la
+  corrida continúa.
+- [x] BFS real: las referencias extraídas de un documento se encolan y se rastrean; el orden es FIFO
+  determinista, la profundidad y los presupuestos por documento/dominio/proveedor/host se aplican, y cada
+  desenlace se persiste en la frontier (`lease`, `fetch_start`, `fetched`, `extracted`, `done`, `skipped`,
+  `budget_exhausted`, `failed_permanent`).
+- [x] `--resume <run_id>` reabre la corrida, reutiliza la semilla de backoff persistida y salta las tareas ya
+  terminales. Como D6 prohíbe persistir URLs completas, la reanudación **reconsulta los proveedores** y
+  recomputa el `task_id`; no re-extrae URLs del disco.
+- [x] Integración aditiva: los canales descubiertos entran a `app.Run` (`Options.Channels`) y pasan por el
+  mismo validador L0–L5, clasificación, journal y exportación que los leídos de fuentes. `discover` exporta
+  `ListaIPTV.m3u` (o `--export`) con la misma política D5 (`FUNCIONAL` por defecto, `--include-warnings`,
+  `--strict` incompatible).
+- [x] CLI: `iptvscan discover [--config] [--providers|--provider] [--out|--report] [--export] [--dry-run]
+  [--resume <run_id>] [--include-warnings] [--strict]`; `--dry-run` no toca red ni disco.
+- [x] Suite local: `CGO_ENABLED=0 go test ./... -count=1` → 22 paquetes `ok`; `go vet` limpio;
+  `gofmt -l .` vacío. Pruebas nuevas: motor de consultas, GitLab, BFS HTML→M3U, reanudación, deriva de
+  configuración y flujo autónomo integral (sin entrada → proveedor → BFS → L5 → M3U exportado).
+- [x] Evidencia real de proveedor (A-D1 parcial): `IPTVSCAN_REAL_NETWORK=1` ejecutado aquí.
+  GitHub respondió 5 candidatos (cuota 10/9) y GitLab 5 candidatos (cuota 500/499, primer resultado
+  `iptv-org/iptv`). Corrida autónoma real acotada (sin `--input`): 2 proveedores, 16 consultas, 8
+  candidatos, 4 documentos HTML rastreados, **0 canales**; las páginas de repositorio no son listas.
+- [x] Reanudación real verificada sobre una corrida anterior: 0 documentos re-descargados, mismo informe.
+- [ ] E2E con fuente y canal **descubiertos en Internet** (A-D7). Sigue **abierto**: el rastreo real alcanzó
+  documentos, no listas reproducibles. No se declara cumplido.
+- **Estado:** implementado y probado localmente; **NO operativo** como capacidad de producto. GitHub y
+  GitLab están implementados contra sus APIs públicas, sin credenciales ni scraping; la autonomía de
+  descubrimiento no está validada con fuentes reales.
+- **Evidencia:** `odd/tasks/fase-2-bis-motor-descubrimiento.md` (T1–T10, Log L1–L12),
+  `docs/fase-1-bis/11-tickets.md`, `internal/{config,cli,discovery,app,e2e}`.
 
 ### Fase 3 — Pruebas reales
 

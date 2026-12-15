@@ -4,9 +4,10 @@
 correcciones de consistencia contractual C-01…C-12 sobre `docs/fase-1-bis/`. **No** implementa Fase 2 bis,
 **no** modifica código, **no** añade dependencias y **no** toca `SPEC.md`, `go.mod`, `go.sum` ni ningún `.go`.
 
-> **Aviso de honestidad.** Cerrar documentalmente **no** es aprobación del propietario. Este cierre deja los
-> contratos coherentes y verificables, pero las decisiones pendientes siguen pendientes (§13). No se inicia
-> `F2B-00` ni ninguna implementación: se esperan instrucciones del propietario.
+> **Estado de aprobación.** El propietario **ratificó** las decisiones de §13 el **2026-12-14** mediante la
+> «Orden maestra — ratificación ADR y ejecución de Fase 2 bis». El cierre documental queda **APROBADO POR EL
+> PROPIETARIO** y habilita la implementación de F2 bis desde `F2B-00`. Las decisiones «aceptadas técnicamente»
+> no se convierten en ratificadas por este acto; su tratamiento sigue su propio régimen (§13).
 
 ---
 
@@ -231,11 +232,11 @@ Estado: **corregido**.
 ## 10. Integridad, estado de aprobación y próximo paso
 
 - **Integridad**: ver §0 y §12. `SPEC.md`, `.go`, `go.mod`, `go.sum` intactos; sin dependencias; sin Git.
-- **Estado de aprobación**: **no aprobado por el propietario**. Este cierre es técnico-documental. Las
-  decisiones de §13 siguen requiriendo aprobación explícita.
-- **Próximo paso**: el propietario revisa este cierre y `14-informe` §7, y decide en bloque o por ADR. Solo
-  entonces F2 bis implementa `11-tickets` por TDD, empezando por `F2B-00 → F2B-01`, sin tocar la capa de
-  validación ni D5. **No se inicia `F2B-00` mientras no haya instrucción explícita.**
+- **Estado de aprobación**: **APROBADO POR EL PROPIETARIO** el 2026-12-14 (orden maestra de ratificación ADR y
+  ejecución de Fase 2 bis). Las decisiones de §13 quedaron ratizadas; las «aceptadas técnicamente» siguen su
+  propio régimen.
+- **Próximo paso**: implementar F2 bis por TDD desde `F2B-00`, ticket por ticket según `11-tickets`, sin tocar la
+  capa de validación ni D5 salvo las ampliaciones explícitamente autorizadas.
 
 ---
 
@@ -247,7 +248,8 @@ producción intacto.
 **Hallazgos corregidos.** C-01…C-12 según §3–§9; además, corrección de la enumeración de `ErrorClass` en
 `T-DOM-01` (10 clases, no 8) y del join de `ADR-004`.
 
-**Decisiones pendientes.** Ver §13 (ADR-003, ADR-007, ADR-008; ratificación de ADR-001; DEP-01/DEP-02).
+**Decisiones ratificadas el 2026-12-14.** ADR-001, ADR-003, ADR-007 y ADR-008 (§13). DEP-01/DEP-02 se tratan
+durante la implementación cuando sean necesarias.
 
 **Archivos modificados** (todos en `docs/fase-1-bis/` y el rector ODD):
 `01-dominio.md`, `02-proveedores.md`, `03-crawler.md`, `05-frontier-persistencia.md`,
@@ -284,16 +286,17 @@ runtime denegó el subagente (`Permission denied`). Por tanto esta comprobación
 
 ## 13. Decisiones pendientes de aprobación del propietario
 
-| Decisión | Estado | Qué se pide |
+| Decisión | Estado al 2026-12-14 | Resolución |
 |---|---|---|
-| ADR-001 | Aceptada técnicamente | Ratificación de cierre (JSONL) |
-| ADR-003 | Pendiente | B derivado de G (ADR-008 lo acompaña) |
-| ADR-007 | Pendiente | `SourceDiscovered="discovered"` (toca enum congelado) |
-| ADR-008 | Pendiente | Seis máquinas de dominio + una operativa |
-| DEP-01 / DEP-02 | Pendiente | `golang.org/x/net` y `golang.org/x/text` (no se añaden en Fase 1 bis) |
+| ADR-001 | **RATIFICADO** | JSONL append-only de frontier |
+| ADR-003 | **RATIFICADO** | B derivado de G (con ADR-008) |
+| ADR-007 | **RATIFICADO** | `SourceDiscovered="discovered"` |
+| ADR-008 | **RATIFICADO** | Seis máquinas de dominio + una operativa |
+| DEP-01 / DEP-02 | Aceptado técnicamente | `golang.org/x/net` y `golang.org/x/text` se tratan durante la implementación cuando sean necesarios |
 
-Ya ratificado por la orden: **ADR-005** (precedencia de cuatro niveles, S20). Se informa por trazabilidad, no
-se reabre. ADR-002, ADR-004, ADR-006, ADR-009 y ADR-010 quedan **aceptadas técnicamente**; ADR-004 se corrigió
-en su redacción de join, no en su decisión de fondo.
+**ADR-005** ya estaba ratificado (S20); no se reabre. ADR-002, ADR-004, ADR-006, ADR-009 y ADR-010 quedan
+**aceptadas técnicamente**; ADR-002 se resuelve como DEP-01/DEP-02 durante F2 bis si la implementación lo
+exige. ADR-004 se corrigió en su redacción de join, no en su decisión de fondo.
 
-**No se solicita ni se cambia ninguna dependencia en esta orden.** El propietario decide por separado.
+**Autoridad y fecha de ratificación.** Propietario del proyecto, 2026-12-14, «Orden maestra — ratificación ADR
+y ejecución de Fase 2 bis». Trazabilidad: `12-adr.md` §Registro de ratificación y sesión ODD del 2026-12-14.
