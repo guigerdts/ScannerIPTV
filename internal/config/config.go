@@ -48,6 +48,9 @@ type Config struct {
 	Export     Export     `json:"export"`
 	Journal    Journal    `json:"journal"`
 	FFprobe    FFprobe    `json:"ffprobe"`
+	// Discovery es el grupo `discovery.*` (08 §1.4). Solo lo consume `discover`;
+	// `scan`, `xtream` y `version` no lo leen ni cambian por su presencia.
+	Discovery Discovery `json:"discovery"`
 }
 
 type Detect struct {
@@ -156,9 +159,10 @@ func Default() Config {
 			MinTracks:        1,
 			DecodeErrorRatio: 0.05,
 		},
-		Export:  Export{IncludeWarnings: false, Output: "ListaIPTV.m3u"},
-		Journal: Journal{Dir: "runs", KeepRuns: 5, State: false},
-		FFprobe: FFprobe{Path: "ffprobe"},
+		Export:    Export{IncludeWarnings: false, Output: "ListaIPTV.m3u"},
+		Journal:   Journal{Dir: "runs", KeepRuns: 5, State: false},
+		FFprobe:   FFprobe{Path: "ffprobe"},
+		Discovery: defaultDiscovery(),
 	}
 }
 
@@ -318,6 +322,9 @@ func (c Config) Validate() error {
 	}
 	if strings.TrimSpace(c.FFprobe.Path) == "" {
 		return fail("ffprobe", "path", c.FFprobe.Path, "no puede estar vacío")
+	}
+	if err := c.Discovery.validate(); err != nil {
+		return err
 	}
 	return nil
 }
