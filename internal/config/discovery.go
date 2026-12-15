@@ -39,6 +39,9 @@ type Discovery struct {
 	MaxDocumentsPerProvider int              `json:"max_documents_per_provider"`
 	MaxDocumentsPerDomain   int              `json:"max_documents_per_domain"`
 	MaxHosts                int              `json:"max_hosts"`
+	MaxRepositories         int              `json:"max_repositories"`
+	MaxRepositoryFiles      int              `json:"max_repository_files"`
+	MaxChannels             int              `json:"max_channels"`
 	Concurrency             int              `json:"concurrency"`
 	PerHost                 int              `json:"per_host"`
 	RequestTimeout          Duration         `json:"request_timeout"`
@@ -81,6 +84,9 @@ func defaultDiscovery() Discovery {
 		MaxDocumentsPerProvider: 200,
 		MaxDocumentsPerDomain:   50,
 		MaxHosts:                100,
+		MaxRepositories:         8,
+		MaxRepositoryFiles:      50,
+		MaxChannels:             50,
 		Concurrency:             8,
 		PerHost:                 2,
 		RequestTimeout:          Duration(10 * time.Second),
@@ -143,6 +149,15 @@ func (d Discovery) validate() error {
 	}
 	if d.MaxHosts < 1 || d.MaxHosts > 10000 {
 		return fail("max_hosts", d.MaxHosts, "rango 1–10000")
+	}
+	if d.MaxRepositories < 1 || d.MaxRepositories > 10000 {
+		return fail("max_repositories", d.MaxRepositories, "rango 1–10000")
+	}
+	if d.MaxRepositoryFiles < 1 || d.MaxRepositoryFiles > 10000 {
+		return fail("max_repository_files", d.MaxRepositoryFiles, "rango 1–10000")
+	}
+	if d.MaxChannels < 1 || d.MaxChannels > 1000000 {
+		return fail("max_channels", d.MaxChannels, "rango 1–1000000")
 	}
 	if d.Concurrency < 1 || d.Concurrency > 64 {
 		return fail("concurrency", d.Concurrency, "rango 1–64")
@@ -286,6 +301,9 @@ func ApplyDiscoveryEnv(c *Config, lookup func(string) (string, bool)) error {
 		{"MAX_DOCUMENTS_PER_PROVIDER", "max_documents_per_provider", &d.MaxDocumentsPerProvider},
 		{"MAX_DOCUMENTS_PER_DOMAIN", "max_documents_per_domain", &d.MaxDocumentsPerDomain},
 		{"MAX_HOSTS", "max_hosts", &d.MaxHosts},
+		{"MAX_REPOSITORIES", "max_repositories", &d.MaxRepositories},
+		{"MAX_REPOSITORY_FILES", "max_repository_files", &d.MaxRepositoryFiles},
+		{"MAX_CHANNELS", "max_channels", &d.MaxChannels},
 		{"CONCURRENCY", "concurrency", &d.Concurrency},
 		{"PER_HOST", "per_host", &d.PerHost},
 		{"MAX_PARSER_NODES", "max_parser_nodes", &d.MaxParserNodes},

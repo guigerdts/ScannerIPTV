@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -573,4 +574,38 @@ func urlutilClassify(ip net.IP) string {
 		return "private"
 	}
 	return "public"
+}
+
+// T-CRAWL-31: el backoff del crawler usa factor y jitter de la configuración
+// (`discovery.retry_backoff`), no constantes; sin jitter es determinista.
+func TestCrawlerBackoffUsesConfiguredPolicy(t *testing.T) {
+	c := NewCrawler(CrawlerOptions{
+		RetryAttempts: 3,
+		RetryBase:     10 * time.Millisecond,
+		RetryFactor:   3,
+		RetryJitter:   0,
+		RetryCap:      100 * time.Millisecond,
+		RetrySeed:     1,
+	})
+	want := []time.Duration{10 * time.Millisecond, 30 * time.Millisecond, 90 * time.Millisecond, 100 * time.Millisecond}
+	for i, w := range want {
+		if got := c.backoff(i + 1); got != w {
+			t.Fatalf("intento %d: backoff = %v, se esperaba %v", i+1, got, w)
+		}
+	}
+	j := NewCrawler(CrawlerOptions{
+		RetryAttempts: 3,
+		RetryBase:     100 * time.Millisecond,
+		RetryFactor:   2,
+		RetryJitter:   0.5,
+		RetryCap:      time.Second,
+		RetrySeed:     5,
+	})
+	for attempt := 1; attempt <= 2; attempt++ {
+		base := time.Duration(float64(100*time.Millisecond) * math.Pow(2, float64(attempt-1)))
+		got := j.backoff(attempt)
+		if got < base-base/2 || got > base+base/2 {
+			t.Fatalf("intento %d con jitter: %v fuera de [%v,%v]", attempt, got, base-base/2, base+base/2)
+		}
+	}
 }

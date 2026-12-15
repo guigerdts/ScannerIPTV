@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -316,6 +317,175 @@ func TestRunResumeSkipsTerminalTasks(t *testing.T) {
 	}
 }
 
+// stubTreeProvider añade la capacidad de listar el árbol de un repositorio. Es la
+// única forma de que `discover` llegue a un M3U real desde un resultado de búsqueda.
+type stubTreeProvider struct {
+	*stubRepoProvider
+	prefix  string // prefijo reconocido como repositorio; vacío = github.com
+	files   []Candidate
+	listed  int
+	listErr error
+}
+
+func (s *stubTreeProvider) RepositoryRef(rawURL string) (RepositoryRef, bool) {
+	prefix := s.prefix
+	if prefix == "" {
+		prefix = "https://github.com/"
+	}
+	if !strings.HasPrefix(rawURL, prefix) {
+		return RepositoryRef{}, false
+	}
+	return RepositoryRef{Host: "github.com", Path: "acme/tv"}, true
+}
+
+func (s *stubTreeProvider) ListRepository(_ context.Context, _ RepositoryRef, _ TreeLimits) ([]Candidate, error) {
+	s.listed++
+	if s.listErr != nil {
+		return nil, s.listErr
+	}
+	return append([]Candidate(nil), s.files...), nil
+}
+
+// T-TREE-05: un candidato que es la raíz de un repositorio se expande a sus listas
+// raw y la página HTML del repositorio no consume presupuesto de documentos.
+func TestRunExpandsRepositoryTree(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/robots.txt", func(w http.ResponseWriter, _ *http.Request) { http.NotFound(w, nil) })
+	mux.HandleFunc("/lists/ad.m3u", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "audio/x-mpegurl")
+		_, _ = w.Write([]byte("#EXTM3U\n#EXTINF:-1,Andorra TV\nhttp://127.0.0.1:1/ad.m3u8\n"))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	base := &stubRepoProvider{id: "github", status: StatusEnabled, cands: []Candidate{
+		{URL: "https://github.com/acme/tv", Title: "acme/tv", Provider: "github", QueryID: "q1:tree"},
+	}}
+	p := &stubTreeProvider{stubRepoProvider: base, files: []Candidate{
+		{URL: srv.URL + "/lists/ad.m3u", Title: "acme/tv:lists/ad.m3u", KindHint: contract.KindPlaylistM3U},
+	}}
+	st := testRunSettings()
+	st.MaxRepositories = 4
+	rep, err := Run(context.Background(), RunOptions{
+		Settings:  st,
+		Providers: []Provider{p},
+		Seeds:     []string{"iptv"},
+		Crawler:   testCrawler(loopbackFetcher(2*time.Second, 2, nil), CrawlerOptions{}),
+		StateDir:  t.TempDir(),
+		RunID:     "run-tree",
+		Now:       fixedNow,
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if p.listed != 1 {
+		t.Fatalf("expansiones = %d", p.listed)
+	}
+	if len(rep.Documents) != 1 || rep.Documents[0].State != string(ExtractExtracted) {
+		t.Fatalf("documentos = %#v", rep.Documents)
+	}
+	if rep.Totals.Repositories != 1 || rep.Totals.Channels != 1 || rep.Totals.ChannelsExtracted != 1 {
+		t.Fatalf("totales = %#v", rep.Totals)
+	}
+	var expanded bool
+	for _, c := range rep.Candidates {
+		if c.Tree > 0 {
+			expanded = true
+		}
+	}
+	if !expanded {
+		t.Fatalf("el candidato del repositorio debe registrar la expansión: %#v", rep.Candidates)
+	}
+}
+
+// T-TREE-06: si el árbol falla, el candidato no se pierde: se rastrea su página.
+func TestRunFallsBackWhenTreeFails(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/robots.txt", func(w http.ResponseWriter, _ *http.Request) { http.NotFound(w, nil) })
+	mux.HandleFunc("/repo", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(`<html><body><a href="/list.m3u">lista</a></body></html>`))
+	})
+	mux.HandleFunc("/list.m3u", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "audio/x-mpegurl")
+		_, _ = w.Write([]byte("#EXTM3U\n#EXTINF:-1,Canal\nhttp://127.0.0.1:1/a.ts\n"))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	base := &stubRepoProvider{id: "github", status: StatusEnabled, cands: []Candidate{
+		{URL: srv.URL + "/repo", Provider: "github", QueryID: "q1:tree"},
+	}}
+	p := &stubTreeProvider{stubRepoProvider: base, prefix: srv.URL,
+		listErr: NewError(contract.ClassHTTPStatus, "provider", "http.404", false, "sin árbol", nil)}
+	st := testRunSettings()
+	st.MaxRepositories = 4
+	st.AllowedContentTypes = []string{"", "text/html", "text/plain", "audio/x-mpegurl"}
+	rep, err := Run(context.Background(), RunOptions{
+		Settings:  st,
+		Providers: []Provider{p},
+		Seeds:     []string{"iptv"},
+		Crawler:   testCrawler(loopbackFetcher(2*time.Second, 2, nil), CrawlerOptions{}),
+		StateDir:  t.TempDir(),
+		Now:       fixedNow,
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if p.listed != 1 {
+		t.Fatalf("la expansión debía intentarse antes del fallback: %d", p.listed)
+	}
+	if len(rep.Documents) != 2 || rep.Totals.Channels != 1 {
+		t.Fatalf("fallback: documentos=%#v totales=%#v", rep.Documents, rep.Totals)
+	}
+}
+
+// T-CAP-01: el número de canales entregados al validador es acotado y la diferencia
+// entre extraídos y entregados queda visible en el informe.
+func TestRunCapsDiscoveredChannels(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/robots.txt", func(w http.ResponseWriter, _ *http.Request) { http.NotFound(w, nil) })
+	mux.HandleFunc("/list.m3u", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "audio/x-mpegurl")
+		_, _ = w.Write([]byte("#EXTM3U\n" +
+			"#EXTINF:-1,A\nhttp://127.0.0.1:1/a.ts\n" +
+			"#EXTINF:-1,B\nhttp://127.0.0.1:1/b.ts\n" +
+			"#EXTINF:-1,C\nhttp://127.0.0.1:1/c.ts\n"))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	st := testRunSettings()
+	st.MaxChannels = 2
+	var got []contract.Channel
+	p := &stubRepoProvider{id: "github", status: StatusEnabled, cands: []Candidate{
+		{URL: srv.URL + "/list.m3u", Provider: "github", QueryID: "q1:cap"},
+	}}
+	rep, err := Run(context.Background(), RunOptions{
+		Settings:  st,
+		Providers: []Provider{p},
+		Seeds:     []string{"iptv"},
+		Crawler:   testCrawler(loopbackFetcher(2*time.Second, 2, nil), CrawlerOptions{}),
+		StateDir:  t.TempDir(),
+		Now:       fixedNow,
+		OnSource: func(_ DiscoveredSource, chans []contract.Channel) {
+			got = append(got, chans...)
+		},
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("canales entregados = %d", len(got))
+	}
+	if len(rep.Documents) != 1 || rep.Documents[0].Channels != 3 {
+		t.Fatalf("extraídos = %#v", rep.Documents)
+	}
+	if rep.Totals.Channels != 2 || rep.Totals.ChannelsExtracted != 3 {
+		t.Fatalf("totales = %#v", rep.Totals)
+	}
+}
+
 // T-RES-02: reanudar con una configuración relevante distinta es un error explícito.
 func TestRunResumeRejectsConfigDrift(t *testing.T) {
 	dir := t.TempDir()
@@ -333,5 +503,98 @@ func TestRunResumeRejectsConfigDrift(t *testing.T) {
 		StateDir: dir, RunID: "run-drift", Resume: true, Now: fixedNow,
 	}); err == nil {
 		t.Fatal("se esperaba error por cambio de configuración relevante")
+	}
+}
+
+// T-RUN-30: un candidato con credenciales embebidas no se usa ni se descarta en
+// silencio: se cuenta y queda en la procedencia como `rejected` con motivo
+// `auth_required`, con la URL redactada.
+func TestRunNamesRejectedUserinfoCandidate(t *testing.T) {
+	const raw = "http://user:secret@127.0.0.1:1/list.m3u"
+	p := &stubRepoProvider{id: "github", status: StatusEnabled, cands: []Candidate{
+		{URL: raw, Title: "credenciales", Provider: "github", QueryID: "q1:test"},
+	}}
+	dir := t.TempDir()
+	rep, err := Run(context.Background(), RunOptions{
+		Settings:  testRunSettings(),
+		Providers: []Provider{p},
+		Seeds:     []string{"iptv"},
+		Crawler:   testCrawler(loopbackFetcher(time.Second, 1, nil), CrawlerOptions{}),
+		StateDir:  dir,
+		RunID:     "run-reject",
+		Now:       fixedNow,
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if rep.Rejected != 1 || rep.Totals.Rejected != 1 {
+		t.Fatalf("descartes: informe=%d totales=%d", rep.Rejected, rep.Totals.Rejected)
+	}
+	if len(rep.Candidates) != 0 || len(rep.Documents) != 0 {
+		t.Fatalf("no debía admitirse: candidatos=%d documentos=%d", len(rep.Candidates), len(rep.Documents))
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "run-reject", "provenance.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	if !strings.Contains(text, `"verdict":"rejected"`) || !strings.Contains(text, `"reason":"auth_required"`) {
+		t.Fatalf("procedencia sin descarte nombrado: %s", text)
+	}
+	if strings.Contains(text, "user:secret") || strings.Contains(text, "secret") {
+		t.Fatalf("la procedencia filtra credenciales: %s", text)
+	}
+}
+
+// T-RUN-31: el tope por proveedor salta solo los documentos de ese proveedor; no
+// detiene el run ni descarta los de los demás. Antes, agotar un tope local marcaba
+// presupuesto global y vaciaba la cola restante.
+func TestRunPerProviderCapDoesNotHaltOtherProviders(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/robots.txt", func(w http.ResponseWriter, _ *http.Request) { http.NotFound(w, nil) })
+	// Contenido distinto por ruta: el crawler descarta cuerpos idénticos como ciclo.
+	for i, name := range []string{"/a.m3u", "/b.m3u", "/c.m3u"} {
+		name, channel := name, "Canal-"+strconv.Itoa(i)
+		mux.HandleFunc(name, func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "audio/x-mpegurl")
+			_, _ = w.Write([]byte("#EXTM3U\n#EXTINF:-1," + channel + "\nhttp://127.0.0.1:1/live" + channel + ".ts\n"))
+		})
+	}
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	a := &stubRepoProvider{id: "github", status: StatusEnabled, cands: []Candidate{
+		{URL: srv.URL + "/a.m3u", Provider: "github", QueryID: "q1:test"},
+		{URL: srv.URL + "/b.m3u", Provider: "github", QueryID: "q1:test"},
+	}}
+	b := &stubRepoProvider{id: "gitlab", status: StatusEnabled, cands: []Candidate{
+		{URL: srv.URL + "/c.m3u", Provider: "gitlab", QueryID: "q1:test"},
+	}}
+	st := testRunSettings()
+	st.MaxDocumentsPerProvider = 1
+	rep, err := Run(context.Background(), RunOptions{
+		Settings:  st,
+		Providers: []Provider{a, b},
+		Seeds:     []string{"iptv"},
+		Crawler:   testCrawler(loopbackFetcher(time.Second, 3, nil), CrawlerOptions{}),
+		StateDir:  t.TempDir(),
+		RunID:     "run-perprov",
+		Now:       fixedNow,
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	// El tope de github deja pasar uno; el de gitlab no se ve afectado.
+	if len(rep.Documents) != 2 {
+		t.Fatalf("documentos = %d, se esperaban 2 (uno por proveedor): %#v", len(rep.Documents), rep.Documents)
+	}
+	var gitlabDocs int
+	for _, d := range rep.Documents {
+		if strings.Contains(d.URL, "c.m3u") {
+			gitlabDocs++
+		}
+	}
+	if gitlabDocs != 1 {
+		t.Fatalf("documento de gitlab ausente: %#v", rep.Documents)
 	}
 }

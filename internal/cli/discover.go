@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -21,7 +22,7 @@ import (
 // proveedores existe para que las pruebas no dependan de la red externa; en
 // producción construye los proveedores declarados por la configuración.
 type discoverDeps struct {
-	providers func(config.Discovery, []string) ([]discovery.Provider, error)
+	providers func(config.Config, []string) ([]discovery.Provider, error)
 }
 
 // runDiscover es el punto de entrada del subcomando dentro de Run.
@@ -29,20 +30,44 @@ func runDiscover(args []string, stdin io.Reader, stderr io.Writer) int {
 	return runDiscoverWith(args, stdin, stderr, discoverDeps{providers: newDiscoverProviders})
 }
 
+// providerSettingsFrom traduce `transport.*` y `discovery.*` a los límites de red de
+// un proveedor. Es el único origen de timeouts y reintentos: no hay literales en la
+// ruta de producción.
+func providerSettingsFrom(cfg config.Config) discovery.ProviderSettings {
+	d, t := cfg.Discovery, cfg.Transport
+	return discovery.ProviderSettings{
+		DNSTimeout:       t.DNSTimeout.Std(),
+		ConnectTimeout:   t.ConnectTimeout.Std(),
+		TLSTimeout:       t.TLSTimeout.Std(),
+		RequestTimeout:   d.RequestTimeout.Std(),
+		MaxRedirects:     d.MaxRedirects,
+		RetryMaxAttempts: d.RetryMaxAttempts,
+		RetryBase:        d.RetryBackoff.Base.Std(),
+		RetryFactor:      d.RetryBackoff.Factor,
+		RetryJitter:      d.RetryBackoff.Jitter,
+		RetryCap:         d.RetryBackoff.Cap.Std(),
+	}
+}
+
 // newDiscoverProviders construye los proveedores declarados. GitHub y GitLab usan
 // sus APIs públicas sin credenciales ni scraping: no hay ningún secreto que leer ni
 // pasar por flag.
-func newDiscoverProviders(_ config.Discovery, ids []string) ([]discovery.Provider, error) {
+func newDiscoverProviders(cfg config.Config, ids []string) ([]discovery.Provider, error) {
+	settings := providerSettingsFrom(cfg)
 	out := make([]discovery.Provider, 0, len(ids))
 	for _, id := range ids {
 		switch id {
 		case "github":
 			out = append(out, discovery.NewGitHub(discovery.GitHubOptions{
 				UserAgent: "iptvscan/" + version(),
+				MaxBytes:  cfg.Discovery.MaxWireBytes,
+				Settings:  settings,
 			}))
 		case "gitlab":
 			out = append(out, discovery.NewGitLab(discovery.GitLabOptions{
 				UserAgent: "iptvscan/" + version(),
+				MaxBytes:  cfg.Discovery.MaxWireBytes,
+				Settings:  settings,
 			}))
 		default:
 			return nil, fmt.Errorf("proveedor no declarado %q", id)
@@ -113,7 +138,7 @@ func runDiscoverWith(args []string, stdin io.Reader, stderr io.Writer, deps disc
 		fmt.Fprintln(stderr, "error: no hay factory de proveedores")
 		return ExitUsage
 	}
-	providers, err := deps.providers(cfg.Discovery, cfg.Discovery.Providers)
+	providers, err := deps.providers(cfg, cfg.Discovery.Providers)
 	if err != nil {
 		fmt.Fprintf(stderr, "error de configuración: %v\n", err)
 		return ExitUsage
@@ -124,7 +149,7 @@ func runDiscoverWith(args []string, stdin io.Reader, stderr io.Writer, deps disc
 
 	var channels []contract.Channel
 	report, runErr := discovery.Run(ctx, discovery.RunOptions{
-		Settings:  runSettingsFrom(cfg.Discovery),
+		Settings:  runSettingsFrom(cfg.Discovery, cfg.Transport),
 		Providers: providers,
 		Seeds:     cfg.Discovery.Seeds,
 		StateDir:  cfg.Discovery.StateDir,
@@ -165,9 +190,10 @@ func runDiscoverWith(args []string, stdin io.Reader, stderr io.Writer, deps disc
 		return ExitNoArtifact
 	}
 	fmt.Fprintf(stderr,
-		"descubrimiento: %d proveedores, %d consultas, %d candidatos, %d documentos, %d fuentes, %d canales → %s\n",
+		"descubrimiento: %d proveedores, %d consultas, %d candidatos, %d repositorios, %d documentos, %d fuentes, %d canales (%d extraídos) → %s\n",
 		report.Totals.Providers, report.Totals.Queries, report.Totals.Candidates,
-		report.Totals.Documents, report.Totals.Sources, report.Totals.Channels, reportPath)
+		report.Totals.Repositories, report.Totals.Documents, report.Totals.Sources,
+		report.Totals.Channels, report.Totals.ChannelsExtracted, reportPath)
 
 	if runErr != nil {
 		fmt.Fprintf(stderr, "error: %v\n", runErr)
@@ -209,21 +235,33 @@ func publishReport(path string, report discovery.RunReport) error {
 		_, err := w.Write(data)
 		return err
 	}, func(b []byte) error {
-		if len(b) == 0 {
-			return fmt.Errorf("informe vacío")
+		// La misma comprobación que writeReport: el informe debe releerse como
+		// RunReport. Una comprobación más débil aquí publicaría un JSON inválido.
+		var check discovery.RunReport
+		if err := json.Unmarshal(b, &check); err != nil {
+			return fmt.Errorf("informe ilegible: %w", err)
+		}
+		if check.Version < 1 {
+			return fmt.Errorf("informe sin versión")
 		}
 		return nil
 	})
 }
 
-func runSettingsFrom(d config.Discovery) discovery.RunSettings {
+func runSettingsFrom(d config.Discovery, t config.Transport) discovery.RunSettings {
 	return discovery.RunSettings{
+		DNSTimeout:              t.DNSTimeout.Std(),
+		ConnectTimeout:          t.ConnectTimeout.Std(),
+		TLSTimeout:              t.TLSTimeout.Std(),
 		MaxCandidates:           d.MaxCandidates,
 		MaxDepth:                d.MaxDepth,
 		MaxDocuments:            d.MaxDocuments,
 		MaxDocumentsPerProvider: d.MaxDocumentsPerProvider,
 		MaxDocumentsPerDomain:   d.MaxDocumentsPerDomain,
 		MaxHosts:                d.MaxHosts,
+		MaxRepositories:         d.MaxRepositories,
+		MaxRepositoryFiles:      d.MaxRepositoryFiles,
+		MaxChannels:             d.MaxChannels,
 		Concurrency:             d.Concurrency,
 		PerHost:                 d.PerHost,
 		RequestTimeout:          d.RequestTimeout.Std(),

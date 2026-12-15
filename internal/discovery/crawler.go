@@ -6,6 +6,7 @@ import (
 	"compress/zlib"
 	"context"
 	"io"
+	"math"
 	"math/rand"
 	"mime"
 	"strings"
@@ -27,7 +28,11 @@ const (
 	DefaultRetryAttempts = 3
 	DefaultRetryBase     = time.Second
 	DefaultRetryCap      = 30 * time.Second
-	robotsMaxBytes       = 512 << 10
+	DefaultRetryFactor   = 2
+	DefaultRetryJitter   = 0.2
+	// robotsMaxBytes es el piso de RFC 9309 §2.5 (al menos 500 KiB deben parsearse).
+	// Es un límite de protocolo, no una perilla de configuración.
+	robotsMaxBytes = 512 << 10
 )
 
 // CrawlerOptions configura el crawler. Los defaults no son mediciones: son las
@@ -40,6 +45,8 @@ type CrawlerOptions struct {
 	RobotsTTL        time.Duration
 	RetryAttempts    int
 	RetryBase        time.Duration
+	RetryFactor      float64
+	RetryJitter      float64
 	RetryCap         time.Duration
 	RetrySeed        int64
 	Clock            func() time.Time
@@ -108,10 +115,22 @@ func NewCrawler(opt CrawlerOptions) *Crawler {
 	if opt.RetryCap < opt.RetryBase {
 		opt.RetryCap = DefaultRetryCap
 	}
+	if opt.RetryFactor <= 0 {
+		opt.RetryFactor = DefaultRetryFactor
+	}
+	if opt.RetryJitter < 0 {
+		opt.RetryJitter = DefaultRetryJitter
+	}
 	if opt.Clock == nil {
 		opt.Clock = time.Now
 	}
+	if opt.UserAgent == "" {
+		opt.UserAgent = transport.DefaultUserAgent
+	}
 	if opt.Fetcher == nil {
+		// Solo para construcción directa (pruebas). La producción siempre inyecta el
+		// Fetcher configurado desde run.go; estos defaults son las propuestas
+		// ratificadas de 03 §3 y nunca se usan con configuración del usuario.
 		opt.Fetcher = transport.New(transport.Settings{
 			DNS:          3 * time.Second,
 			Connect:      5 * time.Second,
@@ -164,19 +183,9 @@ func (c *Crawler) Fetch(ctx context.Context, cand Candidate) CrawlResult {
 		return res
 	}
 
-	// G: pending -> leased -> fetching. Cada paso se valida con StepG.
-	g := CrawlPending
-	advance := func(ev Event) bool {
-		next, err := StepG(g, ev)
-		if err != nil {
-			g = ""
-			return false
-		}
-		g = next
-		return true
-	}
-	advance(EvLease)
-	advance(EvFetchStart)
+	// El crawler informa un desenlace; la máquina G se aplica y valida al registrar
+	// los eventos en la frontier del run (run.fetch), que es la autoridad de estado.
+	// No se mantiene un estado paralelo aquí: sería una segunda fuente de verdad.
 
 	req := contract.FetchRequest{
 		URL:      cand.URL,
@@ -188,7 +197,6 @@ func (c *Crawler) Fetch(ctx context.Context, cand Candidate) CrawlResult {
 		r, err := c.opt.Fetcher.Get(ctx, req)
 		if err == nil {
 			resp = r
-			advance(EvFetchOK)
 			break
 		}
 		ce := apperr.AsError(err)
@@ -200,7 +208,6 @@ func (c *Crawler) Fetch(ctx context.Context, cand Candidate) CrawlResult {
 		}
 		retryable := ce != nil && ce.Retryable
 		if !retryable || attempt >= c.opt.RetryAttempts || ctx.Err() != nil {
-			advance(EvFetchPermanent)
 			res.Reason = "unreachable"
 			res.State = CrawlPermanentFailure
 			if ce != nil {
@@ -215,16 +222,12 @@ func (c *Crawler) Fetch(ctx context.Context, cand Candidate) CrawlResult {
 			}
 			return res
 		}
-		advance(EvFetchRetryable) // -> retry_wait
 		if !c.sleep(ctx, c.backoff(attempt)) {
 			res.Reason = "cancelled"
 			res.Class = contract.ClassCancelled
 			res.State = CrawlPending
 			return res
 		}
-		advance(EvBackoffElapsed) // -> pending
-		advance(EvLease)
-		advance(EvFetchStart)
 	}
 	defer resp.Body.Close()
 
@@ -360,18 +363,22 @@ func (c *Crawler) robotsFor(ctx context.Context, origin string) *robotsEntry {
 }
 
 func (c *Crawler) backoff(attempt int) time.Duration {
-	d := c.opt.RetryBase << (attempt - 1)
-	if d <= 0 || d > c.opt.RetryCap {
-		d = c.opt.RetryCap
+	// `Base·Factorⁿ` con jitter `±Jitter·d` y tope `Cap` (02 §4.1). Factor y jitter
+	// salen de `discovery.retry_backoff`; no hay constantes escondidas aquí.
+	d := float64(c.opt.RetryBase) * math.Pow(c.opt.RetryFactor, float64(attempt-1))
+	if d <= 0 || d > float64(c.opt.RetryCap) {
+		d = float64(c.opt.RetryCap)
 	}
-	c.mu.Lock()
-	jitter := time.Duration(c.rng.Int63n(int64(d/5) + 1))
-	c.mu.Unlock()
-	// ±20 % alrededor del valor nominal, acotado por el tope.
-	if jitter > d/5 {
-		jitter = d / 5
+	if d <= 0 {
+		return 0
 	}
-	return d + jitter - d/10
+	if c.opt.RetryJitter > 0 {
+		c.mu.Lock()
+		delta := (c.rng.Float64()*2 - 1) * c.opt.RetryJitter * d
+		c.mu.Unlock()
+		d += delta
+	}
+	return time.Duration(d)
 }
 
 // sleep espera el backoff respetando la cancelación. false si el contexto terminó.
@@ -430,11 +437,8 @@ func decodeBody(wire []byte, max int64) ([]byte, bool, error) {
 func decodeLimited(r io.Reader, max int64) ([]byte, bool, error) {
 	buf, truncated, err := readCapped(r, max)
 	if err != nil {
-		if truncated {
-			// Un flujo comprimido cortado por el techo termina con error de lectura:
-			// es truncamiento, no un fallo del documento.
-			return buf, true, nil
-		}
+		// Un techo alcanzado no produce error: readCapped devuelve truncated=true con
+		// nil. Un error aquí es un corte real del flujo.
 		return nil, false, err
 	}
 	return buf, truncated, nil

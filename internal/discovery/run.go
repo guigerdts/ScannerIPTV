@@ -35,21 +35,33 @@ type RunSettings struct {
 	MaxDocumentsPerProvider int
 	MaxDocumentsPerDomain   int
 	MaxHosts                int
-	Concurrency             int
-	PerHost                 int
-	RequestTimeout          time.Duration
-	ProviderTimeout         time.Duration
-	RunTimeout              time.Duration
-	MaxDocumentBytes        int64
-	MaxWireBytes            int64
-	MaxParserNodes          int
-	MaxReferences           int
-	MaxRedirects            int
-	RetryMaxAttempts        int
-	Backoff                 RetryBackoff
-	RobotsCacheTTL          time.Duration
-	AllowedSchemes          []string
-	AllowedContentTypes     []string
+	// MaxRepositories acota cuántos candidatos-repositorio se expanden a sus listas;
+	// 0 significa sin tope (solo usable en pruebas; la configuración siempre lo fija).
+	MaxRepositories int
+	// MaxRepositoryFiles acota cuántas listas se toman de cada árbol.
+	MaxRepositoryFiles int
+	// MaxChannels acota cuántos canales se entregan al validador. 0 significa sin tope.
+	MaxChannels int
+	Concurrency int
+	PerHost     int
+	// DNSTimeout, ConnectTimeout y TLSTimeout son las fases de red (`transport.*`).
+	// Cero cae a RequestTimeout.
+	DNSTimeout          time.Duration
+	ConnectTimeout      time.Duration
+	TLSTimeout          time.Duration
+	RequestTimeout      time.Duration
+	ProviderTimeout     time.Duration
+	RunTimeout          time.Duration
+	MaxDocumentBytes    int64
+	MaxWireBytes        int64
+	MaxParserNodes      int
+	MaxReferences       int
+	MaxRedirects        int
+	RetryMaxAttempts    int
+	Backoff             RetryBackoff
+	RobotsCacheTTL      time.Duration
+	AllowedSchemes      []string
+	AllowedContentTypes []string
 }
 
 // RunOptions configura Run. Los proveedores y el crawler son inyectables para que
@@ -99,6 +111,9 @@ type CandidateReport struct {
 	Provider ProviderID `json:"provider"`
 	QueryID  QueryID    `json:"query_id"`
 	Title    string     `json:"title,omitempty"`
+	// Tree informa cuántas listas se expandieron de este candidato-repositorio. Un
+	// candidato con Tree > 0 no se rastreó como página: se expandió por árbol.
+	Tree int `json:"tree,omitempty"`
 }
 
 // DocumentReport describe un documento descargado y extraído.
@@ -136,6 +151,13 @@ type TotalsReport struct {
 	Documents  int `json:"documents"`
 	Sources    int `json:"sources"`
 	Channels   int `json:"channels"`
+	// Repositories cuenta los candidatos-repositorio expandidos por árbol.
+	Repositories int `json:"repositories"`
+	// ChannelsExtracted cuenta los canales extraídos de los documentos, antes del
+	// tope de entrega. La diferencia con Channels es el trabajo acotado.
+	ChannelsExtracted int `json:"channels_extracted"`
+	// Rejected cuenta referencias descartadas con motivo tipado.
+	Rejected int `json:"rejected,omitempty"`
 }
 
 // RunReport es el informe determinista de la corrida. No contiene credenciales ni
@@ -149,8 +171,11 @@ type RunReport struct {
 	Candidates []CandidateReport `json:"candidates"`
 	Documents  []DocumentReport  `json:"documents"`
 	Sources    []SourceReport    `json:"sources"`
-	Budget     BudgetReport      `json:"budget"`
-	Totals     TotalsReport      `json:"totals"`
+	// Rejected cuenta referencias descartadas por una causa nombrada (procedencia
+	// `rejected` con motivo). Nunca hay descartes silenciosos.
+	Rejected int          `json:"rejected,omitempty"`
+	Budget   BudgetReport `json:"budget"`
+	Totals   TotalsReport `json:"totals"`
 }
 
 const reportVersion = 1
@@ -170,6 +195,9 @@ func Run(ctx context.Context, opt RunOptions) (RunReport, error) {
 		opt.Now = time.Now
 	}
 	now := opt.Now
+	if opt.Resume && opt.RunID == "" {
+		return RunReport{}, errors.New("descubrimiento: --resume requiere un run_id")
+	}
 	runID := opt.RunID
 	if runID == "" {
 		hexID, err := atomicfile.RandomHex(16)
@@ -234,9 +262,6 @@ func Run(ctx context.Context, opt RunOptions) (RunReport, error) {
 	digest := ConfigDigest(relevant)
 	retrySeed := now().UnixNano()
 	if opt.Resume {
-		if runID == "" {
-			return RunReport{}, errors.New("descubrimiento: --resume requiere un run_id")
-		}
 		rc, err := ReadRunConfig(runDir)
 		if err != nil {
 			return RunReport{}, err
@@ -272,11 +297,17 @@ func Run(ctx context.Context, opt RunOptions) (RunReport, error) {
 
 	crawler := opt.Crawler
 	if crawler == nil {
+		phase := func(d time.Duration) time.Duration {
+			if d <= 0 {
+				return opt.Settings.RequestTimeout
+			}
+			return d
+		}
 		crawler = NewCrawler(CrawlerOptions{
 			Fetcher: transport.New(transport.Settings{
-				DNS:          opt.Settings.RequestTimeout,
-				Connect:      opt.Settings.RequestTimeout,
-				TLS:          opt.Settings.RequestTimeout,
+				DNS:          phase(opt.Settings.DNSTimeout),
+				Connect:      phase(opt.Settings.ConnectTimeout),
+				TLS:          phase(opt.Settings.TLSTimeout),
 				Read:         opt.Settings.RequestTimeout,
 				MaxRedirects: opt.Settings.MaxRedirects,
 			}),
@@ -285,6 +316,8 @@ func Run(ctx context.Context, opt RunOptions) (RunReport, error) {
 			RobotsTTL:        opt.Settings.RobotsCacheTTL,
 			RetryAttempts:    opt.Settings.RetryMaxAttempts,
 			RetryBase:        opt.Settings.Backoff.Base,
+			RetryFactor:      opt.Settings.Backoff.Factor,
+			RetryJitter:      opt.Settings.Backoff.Jitter,
 			RetryCap:         opt.Settings.Backoff.Cap,
 			RetrySeed:        retrySeed,
 			Clock:            now,
@@ -368,6 +401,14 @@ func Run(ctx context.Context, opt RunOptions) (RunReport, error) {
 				if len(rep.Candidates) >= opt.Settings.MaxCandidates {
 					break
 				}
+				expanded, xerr := state.expandRepository(runCtx, p, cand, q.ID)
+				if xerr != nil {
+					rep.Providers = append(rep.Providers, finishProvider(pr, providerFailed))
+					return finishRun(state, rep, xerr)
+				}
+				if expanded {
+					continue
+				}
 				if err := state.admit(runCtx, cand, p.ID(), q.ID, 0); err != nil {
 					rep.Providers = append(rep.Providers, finishProvider(pr, providerFailed))
 					return finishRun(state, rep, err)
@@ -421,13 +462,26 @@ func finishRun(state *runState, rep RunReport, cause error) (RunReport, error) {
 }
 
 func totalsOf(rep RunReport) TotalsReport {
+	extracted := 0
+	for _, d := range rep.Documents {
+		extracted += d.Channels
+	}
+	repositories := 0
+	for _, c := range rep.Candidates {
+		if c.Tree > 0 {
+			repositories++
+		}
+	}
 	return TotalsReport{
-		Providers:  len(rep.Providers),
-		Queries:    len(rep.Queries),
-		Candidates: len(rep.Candidates),
-		Documents:  len(rep.Documents),
-		Sources:    len(rep.Sources),
-		Channels:   countChannels(rep.Sources),
+		Providers:         len(rep.Providers),
+		Queries:           len(rep.Queries),
+		Candidates:        len(rep.Candidates),
+		Documents:         len(rep.Documents),
+		Sources:           len(rep.Sources),
+		Channels:          countChannels(rep.Sources),
+		Repositories:      repositories,
+		ChannelsExtracted: extracted,
+		Rejected:          rep.Rejected,
 	}
 }
 
@@ -513,6 +567,7 @@ type runState struct {
 	perProv  map[ProviderID]int
 	seq      int
 	channels int
+	repos    int
 	budget   bool
 }
 
@@ -524,24 +579,33 @@ func (s *runState) admit(ctx context.Context, cand Candidate, provider ProviderI
 		return err
 	}
 	if cand.URL == "" {
+		s.reject(cand.URL, provider, query, depth, NewError(contract.ClassFormat, "admit", "url.empty", false,
+			"candidato sin URL", nil))
 		return nil
 	}
 	canonical, ce := CanonicalKey(cand.URL)
 	if ce != nil {
+		s.reject(cand.URL, provider, query, depth, ce)
 		return nil
 	}
 	if _, seen := s.seenCand[canonical]; seen {
 		return nil
 	}
 	if !s.schemeAllowed(canonical) {
+		s.reject(cand.URL, provider, query, depth, NewError(contract.ClassUnsupported, "admit", "scheme.not_allowed", false,
+			"esquema no permitido por la configuración", nil))
 		return nil
 	}
 	u, err := url.Parse(canonical)
 	if err != nil || u.Hostname() == "" {
+		s.reject(cand.URL, provider, query, depth, NewError(contract.ClassFormat, "admit", "url.invalid", false,
+			"URL sin host utilizable", nil))
 		return nil
 	}
 	host := u.Hostname()
 	if !s.claimHost(host) {
+		s.reject(cand.URL, provider, query, depth, NewError(contract.ClassLimit, "admit", "host.budget", false,
+			"tope de hosts alcanzado", nil))
 		return nil
 	}
 	s.seenCand[canonical] = struct{}{}
@@ -570,10 +634,142 @@ func (s *runState) admit(ctx context.Context, cand Candidate, provider ProviderI
 	return s.enqueue(canonical, depth, provider, query, host)
 }
 
+// expandRepository intenta convertir un candidato-repositorio en las listas raw que
+// contiene. Devuelve true solo cuando el candidato se expandió y ya no debe rastrearse
+// como página. Un proveedor sin listado de árboles, un candidato que no es la raíz de un
+// repositorio, el tope alcanzado o un fallo del árbol devuelven false: el candidato
+// sigue el camino normal, de modo que un fallo de expansión nunca pierde el candidato.
+func (s *runState) expandRepository(ctx context.Context, p Provider, cand Candidate, query QueryID) (bool, error) {
+	lister, ok := p.(RepositoryLister)
+	if !ok {
+		return false, nil
+	}
+	if max := s.opt.Settings.MaxRepositories; max > 0 && s.repos >= max {
+		return false, nil
+	}
+	ref, ok := lister.RepositoryRef(cand.URL)
+	if !ok {
+		return false, nil
+	}
+	files, err := lister.ListRepository(ctx, ref, TreeLimits{
+		MaxFiles: s.opt.Settings.MaxRepositoryFiles,
+		MaxBytes: s.opt.Settings.MaxDocumentBytes,
+	})
+	if err != nil || len(files) == 0 {
+		evidence := map[string]string{}
+		if err != nil {
+			code := "tree.failed"
+			var ce *contract.Error
+			if errors.As(err, &ce) && ce.Code != "" {
+				code = ce.Code
+			}
+			evidence["tree_error"] = code
+		} else {
+			evidence["tree"] = "empty"
+		}
+		s.noteCandidate(cand, query, evidence)
+		return false, nil
+	}
+	s.repos++
+	s.rep.Candidates = append(s.rep.Candidates, CandidateReport{
+		URL:      contract.Redact(cand.URL),
+		Provider: cand.Provider,
+		QueryID:  query,
+		Title:    cand.Title,
+		Tree:     len(files),
+	})
+	s.seq++
+	if rec, err := NewRecord(RecordInput{
+		ID:          fmt.Sprintf("cand-%d", s.seq),
+		SubjectKind: SubjectCandidate,
+		SubjectID:   contract.Fingerprint(cand.URL),
+		ProviderID:  string(cand.Provider),
+		QueryID:     string(query),
+		Depth:       0,
+		RawURL:      cand.URL,
+		Verdict:     VerdictFollowed,
+		RunID:       s.rep.RunID,
+		Now:         s.now(),
+	}); err == nil {
+		_, _, _ = s.prov.Record(rec)
+	}
+	for _, f := range files {
+		if len(s.rep.Candidates) >= s.opt.Settings.MaxCandidates {
+			break
+		}
+		f.Provider = cand.Provider
+		if err := s.admit(ctx, f, cand.Provider, query, 0); err != nil {
+			return true, err
+		}
+	}
+	return true, nil
+}
+
 // enqueue registra la tarea en la frontier y la agrega a la cola en memoria. La
 // frontier no persiste URLs completas (D6), así que la asociación task_id → URL vive
 // solo en esta corrida; --resume reconsulta los proveedores y salta las tareas que ya
 // alcanzaron un estado terminal.
+// reject registra una referencia descartada con su motivo tipado (06 §4) y la cuenta
+// en el informe. Un descarte nunca es silencioso: el journal conserva la URL redactada
+// y el código estable de la causa.
+func (s *runState) reject(rawURL string, provider ProviderID, query QueryID, depth int, ce *contract.Error) {
+	reason := ReasonOther
+	if ce != nil {
+		switch ce.Code {
+		case "url.userinfo":
+			// La URL trae credenciales embebidas: el motor no las usa por su cuenta.
+			reason = ReasonAuthRequired
+		case "scheme.not_allowed":
+			reason = ReasonSchemeNotAllowed
+		case "host.budget":
+			reason = ReasonBudgetExhausted
+		}
+	}
+	s.rep.Rejected++
+	s.seq++
+	evidence := map[string]string{}
+	if ce != nil && ce.Code != "" {
+		evidence["code"] = ce.Code
+	}
+	if rec, err := NewRecord(RecordInput{
+		ID:          fmt.Sprintf("rej-%d", s.seq),
+		SubjectKind: SubjectCandidate,
+		SubjectID:   contract.Fingerprint(rawURL),
+		ProviderID:  string(provider),
+		QueryID:     string(query),
+		Depth:       depth,
+		RawURL:      rawURL,
+		Verdict:     VerdictRejected,
+		Reason:      reason,
+		Evidence:    evidence,
+		RunID:       s.rep.RunID,
+		Now:         s.now(),
+	}); err == nil {
+		_, _, _ = s.prov.Record(rec)
+	}
+}
+
+// noteCandidate agrega evidencia a un candidato que sigue el camino normal. Se usa
+// cuando la expansión por árbol no prospera: el fallo queda registrado, no oculto.
+func (s *runState) noteCandidate(cand Candidate, query QueryID, evidence map[string]string) {
+	s.seq++
+	if rec, err := NewRecord(RecordInput{
+		ID:          fmt.Sprintf("cand-%d", s.seq),
+		SubjectKind: SubjectCandidate,
+		SubjectID:   contract.Fingerprint(cand.URL),
+		ProviderID:  string(cand.Provider),
+		QueryID:     string(query),
+		Depth:       0,
+		RawURL:      cand.URL,
+		Verdict:     VerdictFollowed,
+		Evidence:    evidence,
+		RunID:       s.rep.RunID,
+		Now:         s.now(),
+	}); err == nil {
+		_, _, _ = s.prov.Record(rec)
+	}
+}
+
 func (s *runState) enqueue(canonical string, depth int, provider ProviderID, query QueryID, host string) error {
 	rec, err := s.frontier.Enqueue(canonical, depth)
 	if err != nil {
@@ -658,15 +854,16 @@ func (s *runState) drain(ctx context.Context) error {
 			_ = s.markBudget(item.taskID)
 			continue
 		}
+		// Los topes por proveedor y por dominio son locales: saltan solo el elemento
+		// afectado. Marcarlos como presupuesto global detendría el run entero y
+		// anularía la distribución entre proveedores.
 		if item.provider != "" {
 			if max := s.opt.Settings.MaxDocumentsPerProvider; max > 0 && s.perProv[item.provider] >= max {
-				s.budget = true
 				_ = s.markBudget(item.taskID)
 				continue
 			}
 		}
 		if max := s.opt.Settings.MaxDocumentsPerDomain; max > 0 && s.perHost[item.host] >= max {
-			s.budget = true
 			_ = s.markBudget(item.taskID)
 			continue
 		}
@@ -777,7 +974,13 @@ func (s *runState) consumeDocument(item queueItem, res CrawlResult) error {
 			break
 		}
 		childCanonical, ce := CanonicalKey(ref.URL)
-		if ce != nil || !s.schemeAllowed(childCanonical) {
+		if ce != nil {
+			s.reject(ref.URL, item.provider, item.query, item.depth+1, ce)
+			continue
+		}
+		if !s.schemeAllowed(childCanonical) {
+			s.reject(ref.URL, item.provider, item.query, item.depth+1, NewError(contract.ClassUnsupported, "admit", "scheme.not_allowed", false,
+				"esquema no permitido por la configuración", nil))
 			continue
 		}
 		childURL, perr := url.Parse(childCanonical)
@@ -786,6 +989,8 @@ func (s *runState) consumeDocument(item queueItem, res CrawlResult) error {
 		}
 		childHost := childURL.Hostname()
 		if !s.claimHost(childHost) {
+			s.reject(ref.URL, item.provider, item.query, item.depth+1, NewError(contract.ClassLimit, "admit", "host.budget", false,
+				"tope de hosts alcanzado", nil))
 			continue
 		}
 		if err := s.enqueue(childCanonical, item.depth+1, item.provider, item.query, childHost); err != nil {
@@ -807,6 +1012,17 @@ func (s *runState) emitSource(item queueItem, doc *Document, ext ExtractionResul
 			ref = chans[i].RawURL
 		}
 		chans[i].Source = DiscoveredSourceID(ref)
+	}
+	// El tope de canales acota lo entregado al validador, no lo extraído: el documento
+	// conserva el total y el informe expone la diferencia en ChannelsExtracted.
+	if max := s.opt.Settings.MaxChannels; max > 0 {
+		remaining := max - s.channels
+		if remaining <= 0 {
+			return
+		}
+		if len(chans) > remaining {
+			chans = chans[:remaining]
+		}
 	}
 	src := DiscoveredSource{
 		SourceID:   contract.Fingerprint(item.canonical),

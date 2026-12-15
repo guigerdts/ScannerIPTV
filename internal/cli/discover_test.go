@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"scanneriptv/internal/config"
 	"scanneriptv/internal/contract"
@@ -99,7 +100,7 @@ func readReport(t *testing.T, path string) discoverReport {
 }
 
 func factory(providers ...discovery.Provider) discoverDeps {
-	return discoverDeps{providers: func(config.Discovery, []string) ([]discovery.Provider, error) {
+	return discoverDeps{providers: func(config.Config, []string) ([]discovery.Provider, error) {
 		return providers, nil
 	}}
 }
@@ -141,7 +142,7 @@ func TestDiscoverFlagBeatsFile(t *testing.T) {
 	dir := t.TempDir()
 	stub := &stubProvider{id: "github", status: discovery.StatusEnabled}
 	var seen []string
-	deps := discoverDeps{providers: func(_ config.Discovery, ids []string) ([]discovery.Provider, error) {
+	deps := discoverDeps{providers: func(_ config.Config, ids []string) ([]discovery.Provider, error) {
 		seen = append(seen, ids...)
 		return []discovery.Provider{stub}, nil
 	}}
@@ -312,5 +313,38 @@ func TestDiscoverRejectsRespectRobots(t *testing.T) {
 	}
 	if !strings.Contains(stderr, "respect_robots") {
 		t.Fatalf("mensaje: %q", stderr)
+	}
+}
+
+// T-CLI-20: los límites de red y reintento de los proveedores salen de
+// `discovery.*`; la función de mapeo no deja ningún literal escondido.
+func TestProviderSettingsFromConfig(t *testing.T) {
+	cfg := config.Config{
+		Transport: config.Transport{
+			DNSTimeout:     config.Duration(150 * time.Millisecond),
+			ConnectTimeout: config.Duration(400 * time.Millisecond),
+			TLSTimeout:     config.Duration(600 * time.Millisecond),
+		},
+		Discovery: config.Discovery{
+			RequestTimeout:   config.Duration(7 * time.Second),
+			MaxRedirects:     4,
+			RetryMaxAttempts: 5,
+			RetryBackoff: config.DiscoveryBackoff{
+				Base:   config.Duration(250 * time.Millisecond),
+				Factor: 3,
+				Jitter: 0.1,
+				Cap:    config.Duration(2 * time.Second),
+			},
+		},
+	}
+	got := providerSettingsFrom(cfg)
+	if got.DNSTimeout != 150*time.Millisecond || got.ConnectTimeout != 400*time.Millisecond || got.TLSTimeout != 600*time.Millisecond {
+		t.Fatalf("fases de red = %+v", got)
+	}
+	if got.RequestTimeout != 7*time.Second || got.MaxRedirects != 4 || got.RetryMaxAttempts != 5 {
+		t.Fatalf("límites = %+v", got)
+	}
+	if got.RetryBase != 250*time.Millisecond || got.RetryFactor != 3 || got.RetryJitter != 0.1 || got.RetryCap != 2*time.Second {
+		t.Fatalf("backoff = %+v", got)
 	}
 }
