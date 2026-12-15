@@ -30,11 +30,14 @@ const (
 	StateEmpty      State = "empty"
 )
 
-// Input describe una fuente pedida por el usuario.
+// Input describe una fuente pedida por el usuario. Rights permite al operador
+// declarar las condiciones de uso de la fuente (A-D9); sin declaración, una fuente
+// manual queda en not_applicable y una descubierta en permission_unknown.
 type Input struct {
 	Ref     string // ruta local o URL
 	Xtream  *xtream.Credentials
 	Headers contract.HTTPHeaders
+	Rights  contract.RightsRecord
 }
 
 // Result es el contrato de resultado por fuente.
@@ -44,6 +47,7 @@ type Result struct {
 	Exportable int
 	State      State
 	Channels   []contract.Channel
+	Rights     contract.RightsRecord
 	Err        *contract.Error
 }
 
@@ -56,8 +60,14 @@ type Settings struct {
 	AllowLocalDir bool
 }
 
-// Load procesa una fuente completa.
+// Load procesa una fuente completa y resuelve sus condiciones de uso (A-D9).
 func Load(ctx context.Context, s Settings, in Input) Result {
+	res := load(ctx, s, in)
+	res.Rights = contract.ResolveRights(in.Rights, res.ID.Label, res.ID.Kind)
+	return res
+}
+
+func load(ctx context.Context, s Settings, in Input) Result {
 	if in.Xtream != nil {
 		return loadXtream(ctx, s, in)
 	}
@@ -77,7 +87,7 @@ func Load(ctx context.Context, s Settings, in Input) Result {
 	if abs, aerr := filepath.Abs(in.Ref); aerr == nil {
 		base = abs
 	}
-	out := decode(ctx, s, data, nil, base, id, res)
+	out := decode(ctx, s, data, nil, in.Ref, base, id, res)
 	// Una fuente cortada por el límite nunca se presenta como lectura completa.
 	if truncated && len(out.Channels) > 0 {
 		out.State = StateTruncated
@@ -119,7 +129,7 @@ func loadURL(ctx context.Context, s Settings, in Input, id contract.SourceID, re
 		if base == "" {
 			base = in.Ref
 		}
-		out = decode(ctx, s, data, resp.Header, base, id, out)
+		out = decode(ctx, s, data, resp.Header, in.Ref, base, id, out)
 		out.State = StateTruncated
 		return out
 	}
@@ -131,7 +141,7 @@ func loadURL(ctx context.Context, s Settings, in Input, id contract.SourceID, re
 	if base == "" {
 		base = in.Ref
 	}
-	out := decode(ctx, s, data, resp.Header, base, id, res)
+	out := decode(ctx, s, data, resp.Header, in.Ref, base, id, res)
 	if truncated && len(out.Channels) > 0 {
 		out.State = StateTruncated
 		if out.Err == nil {
@@ -141,8 +151,10 @@ func loadURL(ctx context.Context, s Settings, in Input, id contract.SourceID, re
 	return out
 }
 
-// decode detecta el contenido y lo despacha al parser correcto.
-func decode(ctx context.Context, s Settings, data []byte, hdr map[string][]string, base string, id contract.SourceID, res Result) Result {
+// decode detecta el contenido y lo despacha al parser correcto. raw es la referencia
+// original pedida (se preserva en RawURL); base es la URL o ruta efectiva contra la
+// cual se resuelven relativas y que queda en URL.
+func decode(ctx context.Context, s Settings, data []byte, hdr map[string][]string, raw, base string, id contract.SourceID, res Result) Result {
 	d := s.Detector
 	if d == nil {
 		d = detect.New(0)
@@ -177,7 +189,8 @@ func decode(ctx context.Context, s Settings, data []byte, hdr map[string][]strin
 		return res
 	}
 	if det.Kind != contract.KindPlaylistM3U && det.Kind != contract.KindDirectStream &&
-		det.Kind != contract.KindMPEGTS && det.Kind != contract.KindHLSMaster && det.Kind != contract.KindHLSMedia {
+		det.Kind != contract.KindMPEGTS && det.Kind != contract.KindHLSMaster &&
+		det.Kind != contract.KindHLSMedia && det.Kind != contract.KindDASHManifest {
 		res.Err = apperr.New(contract.ClassUnsupported, "source", "container.unsupported", false,
 			"formato de entrada no admitido como lista")
 		res.State = StateFormatErr
@@ -186,7 +199,7 @@ func decode(ctx context.Context, s Settings, data []byte, hdr map[string][]strin
 	if det.Kind != contract.KindPlaylistM3U {
 		// Un stream directo o manifiesto dado como entrada describe un solo canal.
 		ch := contract.Channel{
-			Seq: 0, RawURL: base, URL: base, Name: nameFor(base), Source: id,
+			Seq: 0, RawURL: raw, URL: base, Name: nameFor(base), Source: id,
 			Line: 1,
 		}
 		if len(data) > 0 && det.Kind == contract.KindDirectStream {

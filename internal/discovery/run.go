@@ -83,7 +83,11 @@ type RunOptions struct {
 	// canales conservan la URL completa en memoria; el disco solo guarda la forma
 	// redactada. Es el punto de integración con el validador existente.
 	OnSource func(DiscoveredSource, []contract.Channel)
-	Now      func() time.Time
+	// SourceRights son declaraciones de condiciones de uso revisadas por el
+	// operador (A-D9), indexadas por huella de fuente, URL canónica, URL final o
+	// etiqueta redactada. Una fuente sin declaración queda en permission_unknown.
+	SourceRights map[string]contract.RightsRecord
+	Now          func() time.Time
 }
 
 // ProviderReport resume la participación de un proveedor en la corrida.
@@ -129,11 +133,13 @@ type DocumentReport struct {
 	Truncated  bool                `json:"truncated,omitempty"`
 }
 
-// SourceReport describe una fuente de catálogo extraída.
+// SourceReport describe una fuente de catálogo extraída. Rights registra las
+// condiciones de uso resueltas para la fuente (A-D9), ya redactadas (D6).
 type SourceReport struct {
-	URL      string `json:"url"`
-	Kind     string `json:"kind,omitempty"`
-	Channels int    `json:"channels"`
+	URL      string                `json:"url"`
+	Kind     string                `json:"kind,omitempty"`
+	Channels int                   `json:"channels"`
+	Rights   contract.RightsRecord `json:"rights"`
 }
 
 // BudgetReport deja constancia de los límites efectivos usados en la corrida.
@@ -652,8 +658,9 @@ func (s *runState) expandRepository(ctx context.Context, p Provider, cand Candid
 		return false, nil
 	}
 	files, err := lister.ListRepository(ctx, ref, TreeLimits{
-		MaxFiles: s.opt.Settings.MaxRepositoryFiles,
-		MaxBytes: s.opt.Settings.MaxDocumentBytes,
+		MaxFiles:          s.opt.Settings.MaxRepositoryFiles,
+		MaxBytes:          s.opt.Settings.MaxDocumentBytes,
+		MaxCandidateBytes: s.opt.Settings.MaxDocumentBytes,
 	})
 	if err != nil || len(files) == 0 {
 		evidence := map[string]string{}
@@ -1033,11 +1040,14 @@ func (s *runState) emitSource(item queueItem, doc *Document, ext ExtractionResul
 		ProviderID: string(item.provider),
 		QueryID:    string(item.query),
 	}
+	decl := resolveSourceRights(s.opt.SourceRights, src.SourceID, item.canonical, doc.FinalURL, src.Label)
+	src.Rights = contract.ResolveRights(decl, src.Label, contract.SourceDiscovered)
 	s.channels += len(chans)
 	s.rep.Sources = append(s.rep.Sources, SourceReport{
 		URL:      contract.Redact(item.canonical),
 		Kind:     ext.Kind.String(),
 		Channels: len(chans),
+		Rights:   src.Rights.Redacted(),
 	})
 	s.seq++
 	if rec, err := NewRecord(RecordInput{
@@ -1047,6 +1057,7 @@ func (s *runState) emitSource(item queueItem, doc *Document, ext ExtractionResul
 		Depth:       item.depth,
 		RawURL:      doc.FinalURL,
 		Verdict:     VerdictKept,
+		Evidence:    rightsEvidence(src.Rights),
 		RunID:       s.rep.RunID,
 		Now:         s.now(),
 	}); err == nil {

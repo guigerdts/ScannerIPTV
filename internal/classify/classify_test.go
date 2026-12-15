@@ -137,3 +137,30 @@ func TestNonRetryableHTTPIsFormat(t *testing.T) {
 		}
 	}
 }
+
+func TestExportWithRightsIsIndependentAxis(t *testing.T) {
+	p := New(Options{IncludeWarnings: true})
+	if !p.ExportWithRights(contract.StateFunctional, contract.RightsRecord{State: contract.RightsNotApplicable}) {
+		t.Fatal("D5 funcional + manual debe exportarse")
+	}
+	for _, st := range []contract.RightsState{
+		contract.RightsPermissionUnknown,
+		contract.RightsRestricted,
+		contract.RightsProhibited,
+	} {
+		if p.ExportWithRights(contract.StateFunctional, contract.RightsRecord{State: st}) {
+			t.Errorf("%s no puede exportarse aunque el canal sea funcional", st)
+		}
+	}
+	// El estado técnico no se altera por derechos: D5 sigue decidiendo capacidad.
+	if p.ExportWithRights(contract.StateUnavailable, contract.RightsRecord{State: contract.RightsNotApplicable}) {
+		t.Fatal("un canal no funcional no se exporta aunque tenga permiso")
+	}
+	decl := contract.RightsRecord{
+		State: contract.RightsLicenseDeclared, License: "CC-BY-4.0",
+		Evidence: []string{"doc"}, Date: "2026-12-15", Scope: "M3U",
+	}
+	if !p.ExportWithRights(contract.StateFunctionalWithWarnings, decl) {
+		t.Fatal("licencia declarada + include-warnings debe exportarse")
+	}
+}

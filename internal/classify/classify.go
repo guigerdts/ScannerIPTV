@@ -108,6 +108,13 @@ func (p Policy) Export(s contract.State) bool {
 	return false
 }
 
+// ExportWithRights integra la capacidad técnica (D5) con el permiso de
+// redistribución (A-D9). Un canal funcional sin derecho de redistribución no se
+// exporta; el estado técnico no cambia por esta compuerta.
+func (p Policy) ExportWithRights(s contract.State, rights contract.RightsRecord) bool {
+	return p.Export(s) && rights.AllowsRedistribution()
+}
+
 // Level devuelve el nivel más alto alcanzado con evidencia correcta.
 func Level(ev []contract.Evidence) contract.Level {
 	var max contract.Level

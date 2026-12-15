@@ -598,3 +598,198 @@ func TestRunPerProviderCapDoesNotHaltOtherProviders(t *testing.T) {
 		t.Fatalf("documento de gitlab ausente: %#v", rep.Documents)
 	}
 }
+
+// T-CONTENT-03: la expansión de un repositorio selecciona candidatos sin depender
+// solo de la extensión y la detección por contenido evita falsos positivos: una
+// lista sin extensión o con extensión incorrecta/MIME incorrecto se extrae, y HLS,
+// JSON no W3U, W3U, HTML y binarios no producen canales.
+func TestRunRepositoryContentSelectionDiscardsFalsePositives(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/robots.txt", func(w http.ResponseWriter, _ *http.Request) { http.NotFound(w, nil) })
+	mux.HandleFunc("/lista", func(w http.ResponseWriter, _ *http.Request) {
+		// MIME incorrecto y sin extensión: el contenido decide.
+		w.Header().Set("Content-Type", "text/plain")
+		_, _ = w.Write([]byte("#EXTM3U\n#EXTINF:-1,Canal sin extension\nhttp://127.0.0.1:1/a.ts\n"))
+	})
+	mux.HandleFunc("/catalogo.txt", func(w http.ResponseWriter, _ *http.Request) {
+		// Extensión incorrecta: el contenido decide.
+		w.Header().Set("Content-Type", "audio/x-mpegurl")
+		_, _ = w.Write([]byte("#EXTM3U\n#EXTINF:-1,Canal extension incorrecta\nhttp://127.0.0.1:1/b.ts\n"))
+	})
+	mux.HandleFunc("/live.m3u8", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+		_, _ = w.Write([]byte("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXTINF:2.0,\nseg.ts\n#EXT-X-ENDLIST\n"))
+	})
+	mux.HandleFunc("/datos.json", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"hello":"world"}`))
+	})
+	mux.HandleFunc("/w3u.json", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"w3u":1,"channels":[{"name":"x","url":"http://127.0.0.1:1/c.ts"}]}`))
+	})
+	mux.HandleFunc("/index.html", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte(`<!DOCTYPE html><html><body>sin referencias</body></html>`))
+	})
+	mux.HandleFunc("/binario", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/octet-stream")
+		_, _ = w.Write([]byte{0x00, 0x01, 0xff, 0xfe, 0x00, 0x02, 0x7f, 0x80})
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	base := &stubRepoProvider{id: "github", status: StatusEnabled, cands: []Candidate{
+		{URL: "https://github.com/acme/tv", Title: "acme/tv", Provider: "github", QueryID: "q1:tree"},
+	}}
+	p := &stubTreeProvider{stubRepoProvider: base, files: []Candidate{
+		{URL: srv.URL + "/lista", Title: "acme/tv:lista", KindHint: contract.KindUnknown},
+		{URL: srv.URL + "/catalogo.txt", Title: "acme/tv:catalogo.txt", KindHint: contract.KindUnknown},
+		{URL: srv.URL + "/live.m3u8", Title: "acme/tv:live.m3u8", KindHint: contract.KindPlaylistM3U},
+		{URL: srv.URL + "/datos.json", Title: "acme/tv:datos.json", KindHint: contract.KindUnknown},
+		{URL: srv.URL + "/w3u.json", Title: "acme/tv:w3u.json", KindHint: contract.KindUnknown},
+		{URL: srv.URL + "/index.html", Title: "acme/tv:index.html", KindHint: contract.KindUnknown},
+		{URL: srv.URL + "/binario", Title: "acme/tv:binario", KindHint: contract.KindUnknown},
+	}}
+	st := testRunSettings()
+	st.MaxRepositories = 4
+	st.MaxCandidates = 20
+	st.MaxDocuments = 20
+	st.AllowedContentTypes = []string{"", "text/plain", "text/html", "application/json",
+		"application/vnd.apple.mpegurl", "audio/x-mpegurl", "application/octet-stream"}
+
+	rep, err := Run(context.Background(), RunOptions{
+		Settings:  st,
+		Providers: []Provider{p},
+		Seeds:     []string{"iptv"},
+		Crawler:   testCrawler(loopbackFetcher(2*time.Second, 2, nil), CrawlerOptions{}),
+		StateDir:  t.TempDir(),
+		RunID:     "run-content",
+		Now:       fixedNow,
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if rep.Totals.Channels != 2 || rep.Totals.ChannelsExtracted != 2 {
+		t.Fatalf("canales = %#v", rep.Totals)
+	}
+	docs := map[string]DocumentReport{}
+	for _, d := range rep.Documents {
+		docs[strings.TrimPrefix(d.URL, srv.URL)] = d
+	}
+	if d := docs["/lista"]; d.Kind != contract.KindPlaylistM3U.String() || d.Channels != 1 {
+		t.Errorf("lista sin extensión/MIME incorrecto: %#v", d)
+	}
+	if d := docs["/catalogo.txt"]; d.Kind != contract.KindPlaylistM3U.String() || d.Channels != 1 {
+		t.Errorf("extensión incorrecta: %#v", d)
+	}
+	for _, path := range []string{"/live.m3u8", "/datos.json", "/w3u.json", "/index.html", "/binario"} {
+		d, ok := docs[path]
+		if !ok {
+			t.Errorf("documento %s no procesado: %#v", path, docs)
+			continue
+		}
+		if d.Channels != 0 {
+			t.Errorf("%s produjo canales falsos positivos: %#v", path, d)
+		}
+	}
+	if d := docs["/w3u.json"]; d.State != string(ExtractUnsupportedFormat) || d.Code != "unsupported_format" {
+		t.Errorf("W3U debe quedar como formato no soportado: %#v", d)
+	}
+}
+
+// TestRunRightsAreFailClosedAndTraceable cubre A-D9 en el descubrimiento: sin
+// declaración del operador la fuente queda en permission_unknown; con una licencia
+// declarada válida se registra en el informe y en la procedencia, redactada (D6).
+func TestRunRightsAreFailClosedAndTraceable(t *testing.T) {
+	const token = "SECRET-RIGHTS"
+	mux := http.NewServeMux()
+	mux.HandleFunc("/robots.txt", func(w http.ResponseWriter, _ *http.Request) { http.NotFound(w, nil) })
+	mux.HandleFunc("/list.m3u", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "audio/x-mpegurl")
+		_, _ = w.Write([]byte("#EXTM3U\n#EXTINF:-1,Canal\nhttp://127.0.0.1:1/s.ts?token=" + token + "\n"))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	sourceURL := srv.URL + "/list.m3u?token=" + token
+
+	runOnce := func(dir string, rights map[string]contract.RightsRecord) RunReport {
+		t.Helper()
+		crawl := testCrawler(loopbackFetcher(2*time.Second, 2, nil), CrawlerOptions{})
+		p := &stubRepoProvider{id: "github", status: StatusEnabled, cands: []Candidate{
+			{URL: sourceURL, Title: "lista", Provider: "github", QueryID: "q1:test"},
+		}}
+		rep, err := Run(context.Background(), RunOptions{
+			Settings:     testRunSettings(),
+			Providers:    []Provider{p},
+			Seeds:        []string{"iptv"},
+			Crawler:      crawl,
+			StateDir:     dir,
+			RunID:        "run-rights",
+			SourceRights: rights,
+			Now:          fixedNow,
+		})
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+		if len(rep.Sources) != 1 {
+			t.Fatalf("fuentes: %#v", rep.Sources)
+		}
+		return rep
+	}
+
+	// Sin declaración: permission_unknown y evidencia persistida sin secretos.
+	dirDefault := t.TempDir()
+	rep := runOnce(dirDefault, nil)
+	if got := rep.Sources[0].Rights.State; got != contract.RightsPermissionUnknown {
+		t.Fatalf("estado por defecto = %q", got)
+	}
+	if rep.Sources[0].Rights.AllowsRedistribution() {
+		t.Fatal("permission_unknown no permite redistribución")
+	}
+	prov, err := os.ReadFile(filepath.Join(dirDefault, "run-rights", "provenance.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(prov), "rights_state") || !strings.Contains(string(prov), "permission_unknown") {
+		t.Fatalf("procedencia sin trazabilidad de derechos: %s", prov)
+	}
+	if strings.Contains(string(prov), token) {
+		t.Fatalf("procedencia filtra el token: %s", prov)
+	}
+
+	// Declaración completa por URL canónica: se conserva y se redacta la evidencia.
+	dirDecl := t.TempDir()
+	decl := contract.RightsRecord{
+		State:        contract.RightsLicenseDeclared,
+		License:      "CC-BY-4.0",
+		Evidence:     []string{"https://lic.test/terminos?token=" + token},
+		Date:         "2026-12-15",
+		Scope:        "redistribución del M3U",
+		Restrictions: []string{"sin uso comercial"},
+	}
+	rep = runOnce(dirDecl, map[string]contract.RightsRecord{sourceURL: decl})
+	got := rep.Sources[0].Rights
+	if got.State != contract.RightsLicenseDeclared || !got.AllowsRedistribution() {
+		t.Fatalf("derechos declarados = %#v", got)
+	}
+	if got.License != "CC-BY-4.0" || got.Date != "2026-12-15" || got.Scope != "redistribución del M3U" {
+		t.Fatalf("trazabilidad incompleta: %#v", got)
+	}
+	if len(got.Evidence) != 1 || strings.Contains(got.Evidence[0], token) {
+		t.Fatalf("evidencia sin redactar: %#v", got.Evidence)
+	}
+	if len(got.Restrictions) != 1 || got.Restrictions[0] != "sin uso comercial" {
+		t.Fatalf("restricciones = %#v", got.Restrictions)
+	}
+	reportJSON, err := os.ReadFile(filepath.Join(dirDecl, "run-rights", "report.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(reportJSON), token) {
+		t.Fatalf("report.json filtra el token: %s", reportJSON)
+	}
+	if !strings.Contains(string(reportJSON), "license_declared") {
+		t.Fatalf("report.json sin estado de derechos: %s", reportJSON)
+	}
+}

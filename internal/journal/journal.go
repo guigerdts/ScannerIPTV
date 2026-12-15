@@ -26,7 +26,10 @@ type RunInfo struct {
 	Partial   bool
 	Failed    []contract.SourceID
 	Truncated []contract.SourceID
-	Started   time.Time
+	// Rights registra las condiciones de uso resueltas por fuente (A-D9); se
+	// persisten redactadas (D6) en run.json.
+	Rights  []contract.RightsRecord
+	Started time.Time
 }
 
 // RealClock implementa contract.Clock con el reloj del sistema.
@@ -253,6 +256,13 @@ func (j *Journal) writeRunJSON() error {
 		"started": j.started.Format(time.RFC3339),
 		"sources": sourceIDs(j.info.Sources),
 		"partial": j.info.Partial,
+	}
+	if len(j.info.Rights) > 0 {
+		redacted := make([]contract.RightsRecord, len(j.info.Rights))
+		for i, r := range j.info.Rights {
+			redacted[i] = r.Redacted()
+		}
+		info["rights"] = redacted
 	}
 	data, err := json.MarshalIndent(info, "", "  ")
 	if err != nil {

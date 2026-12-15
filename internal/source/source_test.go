@@ -158,6 +158,49 @@ func TestSingleHLSManifestBecomesOneChannel(t *testing.T) {
 	}
 }
 
+func TestDASHManifestSourcePreservesRawAndEffectiveURL(t *testing.T) {
+	f := &fakeFetcher{
+		bodies: map[string]string{
+			"http://in.test/goto": `<?xml version="1.0"?><MPD xmlns="urn:mpeg:dash:schema:mpd:2011"></MPD>`,
+		},
+		final: map[string]string{"http://in.test/goto": "http://cdn.test/live/manifest.mpd"},
+	}
+	res := Load(context.Background(), settings(f), Input{Ref: "http://in.test/goto"})
+	if res.State != StateOK || len(res.Channels) != 1 {
+		t.Fatalf("estado %s canales %d err %v", res.State, len(res.Channels), res.Err)
+	}
+	if got := res.Channels[0].RawURL; got != "http://in.test/goto" {
+		t.Fatalf("RawURL debe ser la URL original: %q", got)
+	}
+	if got := res.Channels[0].URL; got != "http://cdn.test/live/manifest.mpd" {
+		t.Fatalf("URL efectiva tras redirección: %q", got)
+	}
+}
+
+func TestSingleStreamKeepsRawInputPath(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "stream.ts")
+	body := make([]byte, 188*4)
+	for i := 0; i < len(body); i += 188 {
+		body[i] = 0x47
+	}
+	if err := os.WriteFile(path, body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	rel := "stream.ts"
+	res := Load(context.Background(), settings(nil), Input{Ref: rel})
+	if res.State != StateOK || len(res.Channels) != 1 {
+		t.Fatalf("estado %s canales %d err %v", res.State, len(res.Channels), res.Err)
+	}
+	if res.Channels[0].RawURL != rel {
+		t.Fatalf("RawURL debe preservar la referencia original: %q", res.Channels[0].RawURL)
+	}
+	if res.Channels[0].URL != path {
+		t.Fatalf("URL debe ser la ruta efectiva resuelta: %q", res.Channels[0].URL)
+	}
+}
+
 func TestXMLTVInputIsNotAChannelList(t *testing.T) {
 	f := &fakeFetcher{bodies: map[string]string{
 		"http://in.test/guia.xml": `<?xml version="1.0"?><tv><channel id="x"/></tv>`,
@@ -183,5 +226,30 @@ func TestSourceIDRedactsURL(t *testing.T) {
 	}
 	if !strings.HasPrefix(res.ID.Digest, "") || res.ID.Digest == "" {
 		t.Fatal("falta digest")
+	}
+}
+
+func TestLoadResolvesRightsBySourceKind(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "lista.m3u")
+	if err := os.WriteFile(path, []byte("#EXTM3U\n#EXTINF:-1,A\nhttp://h.test/a.ts\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Entrada manual sin declaración conserva el modo manual.
+	res := Load(context.Background(), settings(nil), Input{Ref: path})
+	if res.Rights.State != contract.RightsNotApplicable || !res.Rights.AllowsRedistribution() {
+		t.Fatalf("manual sin declaración = %#v", res.Rights)
+	}
+	// Declaración explícita restringida se conserva y bloquea la exportación.
+	restricted := contract.RightsRecord{State: contract.RightsRestricted, Restrictions: []string{"solo uso personal"}}
+	res = Load(context.Background(), settings(nil), Input{Ref: path, Rights: restricted})
+	if res.Rights.State != contract.RightsRestricted || res.Rights.AllowsRedistribution() {
+		t.Fatalf("manual restringida = %#v", res.Rights)
+	}
+	// Declaración inválida no se convierte en permiso.
+	bad := contract.RightsRecord{State: contract.RightsAuthorized}
+	res = Load(context.Background(), settings(nil), Input{Ref: path, Rights: bad})
+	if res.Rights.State != contract.RightsPermissionUnknown || res.Rights.AllowsRedistribution() {
+		t.Fatalf("declaración inválida = %#v", res.Rights)
 	}
 }
