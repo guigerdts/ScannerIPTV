@@ -27,6 +27,11 @@ type TreeLimits struct {
 	MaxFiles int
 	MaxPages int
 	MaxBytes int64
+	// MaxCandidateBytes descarta blobs cuyo tamaño declarado por el proveedor supere
+	// este tope. 0 significa que no se filtra por metadato: el techo de documento se
+	// sigue aplicando al descargar. Un blob sin tamaño declarado se conserva y decide
+	// el límite de descarga.
+	MaxCandidateBytes int64
 }
 
 // RepositoryLister expande un candidato que es la raíz de un repositorio a los
@@ -44,12 +49,13 @@ const (
 	treeDefaultMaxBytes  = 8 << 20
 )
 
-// playlistSuffixes son las extensiones que se consideran listas al seleccionar
-// candidatos de un árbol. La extensión es solo una pista de selección: el tipo real
-// lo decide la extracción por contenido y cabeceras. Limitación explícita: dentro de
-// un repositorio no se descargan todos los blobs para adivinar por contenido, porque
-// eso multiplicaría documentos y bytes; una lista sin extensión `.m3u`/`.m3u8` no se
-// selecciona por esta vía (ver docs/operatividad/extension-contrato-fase-4.md).
+// playlistSuffixes son extensiones que se priorizan al ordenar candidatos de un
+// árbol. La extensión es solo una pista de orden y KindHint: el tipo real lo decide
+// la extracción por contenido y cabeceras. También se seleccionan blobs sin
+// extensión o con extensión ajena dentro de MaxFiles: una lista puede llamarse
+// `lista`, `catalogo.txt` o llegar con MIME incorrecto. Cada blob seleccionado se
+// descarga acotado por max_document_bytes y su contenido decide si es lista,
+// manifiesto, HTML, JSON no soportado, binario o truncado.
 var playlistSuffixes = []string{".m3u", ".m3u8"}
 
 func isPlaylistPath(p string) bool {
@@ -80,29 +86,59 @@ func normalizeTreeLimits(l TreeLimits) TreeLimits {
 	return l
 }
 
-// selectPlaylists filtra por extensión del nombre y ordena de forma determinista:
-// primero por profundidad de ruta (raíz antes que subdirectorio), luego por ruta en
-// minúsculas y por último por la ruta original. Aplica MaxFiles tras ordenar.
-func selectPlaylists(paths []string, max int) []string {
-	kept := make([]string, 0, len(paths))
-	for _, p := range paths {
-		if isPlaylistPath(p) {
-			kept = append(kept, p)
-		}
-	}
-	sort.SliceStable(kept, func(i, j int) bool {
-		di, dj := strings.Count(kept[i], "/"), strings.Count(kept[j], "/")
+// repositoryBlob es un archivo candidato del árbol con el tamaño declarado por el
+// proveedor cuando lo informa (sizeKnown=false en GitLab si no viene).
+type repositoryBlob struct {
+	Path      string
+	Size      int64
+	SizeKnown bool
+}
+
+// orderBlobs ordena de forma determinista: primero por profundidad de ruta (raíz
+// antes que subdirectorio), luego por ruta en minúsculas y por último por la ruta
+// original. Se usa tanto dentro de cada grupo como para el conjunto final.
+func orderBlobs(blobs []repositoryBlob) {
+	sort.SliceStable(blobs, func(i, j int) bool {
+		di, dj := strings.Count(blobs[i].Path, "/"), strings.Count(blobs[j].Path, "/")
 		if di != dj {
 			return di < dj
 		}
-		li, lj := strings.ToLower(kept[i]), strings.ToLower(kept[j])
+		li, lj := strings.ToLower(blobs[i].Path), strings.ToLower(blobs[j].Path)
 		if li != lj {
 			return li < lj
 		}
-		return kept[i] < kept[j]
+		return blobs[i].Path < blobs[j].Path
 	})
-	if max > 0 && len(kept) > max {
-		kept = kept[:max]
+}
+
+// selectRepositoryBlobs selecciona los candidatos de un árbol sin depender solo de
+// la extensión. Los blobs con extensión de lista se ordenan primero (para no ser
+// desplazados por archivos auxiliares cuando el tope es pequeño) y el resto se
+// conserva por orden determinista para que la detección por contenido decida.
+// Descarta blobs cuyo tamaño declarado supere maxCandidateBytes (si se conoce) y
+// aplica MaxFiles como cota dura de descargas/ candidatos. Nunca descarga nada por sí
+// mismo: la cota de bytes de cada descarga la aplica el crawler/extractor.
+func selectRepositoryBlobs(blobs []repositoryBlob, limits TreeLimits) []repositoryBlob {
+	prioritized := make([]repositoryBlob, 0, len(blobs))
+	others := make([]repositoryBlob, 0, len(blobs))
+	for _, b := range blobs {
+		if b.Path == "" {
+			continue
+		}
+		if limits.MaxCandidateBytes > 0 && b.SizeKnown && b.Size > limits.MaxCandidateBytes {
+			continue
+		}
+		if isPlaylistPath(b.Path) {
+			prioritized = append(prioritized, b)
+		} else {
+			others = append(others, b)
+		}
+	}
+	orderBlobs(prioritized)
+	orderBlobs(others)
+	kept := append(prioritized, others...)
+	if limits.MaxFiles > 0 && len(kept) > limits.MaxFiles {
+		kept = kept[:limits.MaxFiles]
 	}
 	return kept
 }
@@ -199,24 +235,29 @@ func (g *GitHub) ListRepository(ctx context.Context, ref RepositoryRef, limits T
 		return nil, NewError(contract.ClassFormat, "provider", "json.invalid", false,
 			"árbol del repositorio no interpretable", nil)
 	}
-	paths := make([]string, 0, len(parsed.Tree))
+	blobs := make([]repositoryBlob, 0, len(parsed.Tree))
 	for _, t := range parsed.Tree {
 		if t.Type == "blob" {
-			paths = append(paths, t.Path)
+			blobs = append(blobs, repositoryBlob{Path: t.Path, Size: t.Size, SizeKnown: t.Size > 0})
 		}
 	}
-	return g.playlistCandidates(ref, refName, selectPlaylists(paths, limits.MaxFiles)), nil
+	return g.playlistCandidates(ref, refName, selectRepositoryBlobs(blobs, limits)), nil
 }
 
-func (g *GitHub) playlistCandidates(ref RepositoryRef, refName string, paths []string) []Candidate {
+func (g *GitHub) playlistCandidates(ref RepositoryRef, refName string, blobs []repositoryBlob) []Candidate {
 	base := strings.TrimRight(g.rawBaseURL, "/")
-	out := make([]Candidate, 0, len(paths))
-	for i, p := range paths {
+	out := make([]Candidate, 0, len(blobs))
+	for i, b := range blobs {
+		p := b.Path
 		raw := base + "/" + escapedPath(ref.Path) + "/" + url.PathEscape(refName) + "/" + escapedPath(p)
+		hint := contract.KindUnknown
+		if isPlaylistPath(p) {
+			hint = contract.KindPlaylistM3U
+		}
 		out = append(out, Candidate{
 			URL:      raw,
 			Title:    ref.Path + ":" + p,
-			KindHint: contract.KindPlaylistM3U,
+			KindHint: hint,
 			Provider: g.id,
 			Rank:     i,
 		})
@@ -239,7 +280,7 @@ func (g *GitLab) ListRepository(ctx context.Context, ref RepositoryRef, limits T
 	}
 	refName := refOrDefault(ref.Ref)
 	project := url.PathEscape(ref.Path)
-	paths := make([]string, 0, limits.MaxFiles)
+	blobs := make([]repositoryBlob, 0, limits.MaxFiles)
 	page := 1
 	for {
 		if err := ctx.Err(); err != nil {
@@ -270,6 +311,7 @@ func (g *GitLab) ListRepository(ctx context.Context, ref RepositoryRef, limits T
 		var entries []struct {
 			Path string `json:"path"`
 			Type string `json:"type"`
+			Size int64  `json:"size"`
 		}
 		if err := json.Unmarshal(body, &entries); err != nil {
 			g.degrade()
@@ -278,7 +320,7 @@ func (g *GitLab) ListRepository(ctx context.Context, ref RepositoryRef, limits T
 		}
 		for _, e := range entries {
 			if e.Type == "blob" {
-				paths = append(paths, e.Path)
+				blobs = append(blobs, repositoryBlob{Path: e.Path, Size: e.Size, SizeKnown: e.Size > 0})
 			}
 		}
 		next := strings.TrimSpace(resp.Header.Get("X-Next-Page"))
@@ -291,18 +333,23 @@ func (g *GitLab) ListRepository(ctx context.Context, ref RepositoryRef, limits T
 		}
 		page = n
 	}
-	return g.playlistCandidates(ref, refName, selectPlaylists(paths, limits.MaxFiles)), nil
+	return g.playlistCandidates(ref, refName, selectRepositoryBlobs(blobs, limits)), nil
 }
 
-func (g *GitLab) playlistCandidates(ref RepositoryRef, refName string, paths []string) []Candidate {
+func (g *GitLab) playlistCandidates(ref RepositoryRef, refName string, blobs []repositoryBlob) []Candidate {
 	base := strings.TrimRight(g.rawBaseURL, "/")
-	out := make([]Candidate, 0, len(paths))
-	for i, p := range paths {
+	out := make([]Candidate, 0, len(blobs))
+	for i, b := range blobs {
+		p := b.Path
 		raw := base + "/" + escapedPath(ref.Path) + "/-/raw/" + url.PathEscape(refName) + "/" + escapedPath(p)
+		hint := contract.KindUnknown
+		if isPlaylistPath(p) {
+			hint = contract.KindPlaylistM3U
+		}
 		out = append(out, Candidate{
 			URL:      raw,
 			Title:    ref.Path + ":" + p,
-			KindHint: contract.KindPlaylistM3U,
+			KindHint: hint,
 			Provider: g.id,
 			Rank:     i,
 		})

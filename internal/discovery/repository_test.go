@@ -55,10 +55,14 @@ func TestGitHubListRepository(t *testing.T) {
 	if sawQuery != "recursive=1" {
 		t.Fatalf("consulta al árbol: %q", sawQuery)
 	}
-	if len(cands) != 3 {
-		t.Fatalf("se esperaban 3 listas, got %d: %#v", len(cands), cands)
+	// La selección no depende solo de la extensión: los blobs con extensión de
+	// lista se priorizan, pero el resto dentro de MaxFiles se conserva para que la
+	// detección por contenido decida (y para no descartar listas sin extensión).
+	if len(cands) != 4 {
+		t.Fatalf("se esperaban 4 candidatos, got %d: %#v", len(cands), cands)
 	}
-	wantOrder := []string{"index.m3u", "lists/a.M3U", "lists/b.m3u8"}
+	wantOrder := []string{"index.m3u", "lists/a.M3U", "lists/b.m3u8", "README.md"}
+	wantHint := []contract.Kind{contract.KindPlaylistM3U, contract.KindPlaylistM3U, contract.KindPlaylistM3U, contract.KindUnknown}
 	for i, want := range wantOrder {
 		if cands[i].Title != "acme/tv:"+want {
 			t.Errorf("orden[%d] = %q, se esperaba %q", i, cands[i].Title, want)
@@ -66,11 +70,75 @@ func TestGitHubListRepository(t *testing.T) {
 		if want := srv.URL + "/acme/tv/HEAD/" + want; cands[i].URL != want {
 			t.Errorf("URL[%d] = %q, se esperaba %q", i, cands[i].URL, want)
 		}
-		if cands[i].KindHint != contract.KindPlaylistM3U {
-			t.Errorf("KindHint[%d] = %v", i, cands[i].KindHint)
+		if cands[i].KindHint != wantHint[i] {
+			t.Errorf("KindHint[%d] = %v, se esperaba %v", i, cands[i].KindHint, wantHint[i])
 		}
 		if cands[i].Provider != "github" {
 			t.Errorf("Provider[%d] = %q", i, cands[i].Provider)
+		}
+	}
+}
+
+// T-CONTENT-01: la selección de blobs incluye archivos sin extensión o con
+// extensión incorrecta, prioriza los de extensión de lista y respeta el tope de
+// tamaño declarado por el proveedor sin descargar nada fuera de MaxFiles.
+func TestSelectRepositoryBlobsByContentWithinLimits(t *testing.T) {
+	blobs := []repositoryBlob{
+		{Path: "docs/guia.txt", Size: 200, SizeKnown: true},
+		{Path: "lista_sin_extension", Size: 120, SizeKnown: true},
+		{Path: "enorme.bin", Size: 50 << 20, SizeKnown: true},
+		{Path: "catalogo.m3u", Size: 80, SizeKnown: true},
+		{Path: "sin_tamano.dat"},
+	}
+	limits := normalizeTreeLimits(TreeLimits{MaxFiles: 4, MaxCandidateBytes: 1 << 20})
+	got := selectRepositoryBlobs(blobs, limits)
+	if len(got) != 4 {
+		t.Fatalf("seleccionados: %d %#v", len(got), got)
+	}
+	if got[0].Path != "catalogo.m3u" {
+		t.Fatalf("la extensión de lista se prioriza: %#v", got)
+	}
+	for _, b := range got {
+		if b.Path == "enorme.bin" {
+			t.Fatalf("un blob declarado mayor al tope no debe seleccionarse: %#v", got)
+		}
+	}
+	seen := map[string]bool{}
+	for _, b := range got {
+		seen[b.Path] = true
+	}
+	if !seen["lista_sin_extension"] || !seen["sin_tamano.dat"] || !seen["docs/guia.txt"] {
+		t.Fatalf("faltan candidatos sin extensión/ajenos: %#v", got)
+	}
+}
+
+// T-CONTENT-02: GitHub aplica MaxCandidateBytes y conserva blobs sin extensión.
+func TestGitHubListRepositoryContentCandidates(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"tree": []any{
+				map[string]any{"path": "lista", "type": "blob", "size": 40},
+				map[string]any{"path": "catalogo.txt", "type": "blob", "size": 50},
+				map[string]any{"path": "videos.bin", "type": "blob", "size": 20 << 20},
+			},
+		})
+	}))
+	defer srv.Close()
+	g := NewGitHub(GitHubOptions{BaseURL: srv.URL, RawBaseURL: srv.URL, Fetcher: testFetcher()})
+	cands, err := g.ListRepository(context.Background(), RepositoryRef{Host: "github.com", Path: "acme/tv"},
+		TreeLimits{MaxFiles: 10, MaxBytes: 1 << 20, MaxCandidateBytes: 1 << 20})
+	if err != nil {
+		t.Fatalf("ListRepository: %v", err)
+	}
+	if len(cands) != 2 {
+		t.Fatalf("candidatos: %#v", cands)
+	}
+	for _, c := range cands {
+		if c.KindHint != contract.KindUnknown {
+			t.Errorf("sin extensión de lista el hint debe ser desconocido: %#v", c)
+		}
+		if strings.Contains(c.Title, "videos.bin") {
+			t.Fatalf("blob mayor al tope seleccionado: %#v", c)
 		}
 	}
 }
