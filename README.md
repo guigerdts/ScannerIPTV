@@ -42,19 +42,23 @@ Estado real, sin ambigüedad:
 - **Implementado y probado localmente:** la capa de análisis/validación/consolidación/exportación (L0–L5,
   detección por contenido, parsers, transporte con SSRF, nueve estados, D5, dedupe, journal redactado,
   publicación atómica). Es la mitad "validar" del producto y se conserva intacta.
-- **Operativo en descubrimiento (2026-12-15):** el motor descubre fuentes sin `--input`, sin lista y sin URL
-  inicial, extrae sus canales, los valida L0–L5 y exporta `ListaIPTV.m3u`. Evidencia real: 3 repositorios
-  expandidos y 2677 canales extraídos en la primera corrida; 3 canales `FUNCIONAL` con L5 (`advance.ok`)
-  exportados en la segunda y reproducidos en una tercera. Ver
-  [`docs/operatividad/2026-12-15-informe-operatividad-descubrimiento.md`](docs/operatividad/2026-12-15-informe-operatividad-descubrimiento.md).
-  **A-D1, A-D7 y A-D8 cumplidos con evidencia real.**
+- **Capa de descubrimiento implementada y probada localmente, NO operativa (2026-12-15):** el motor
+  descubre fuentes sin `--input`, extrae canales y los entrega al validador, pero según `AGENTS.md` las APIs
+  públicas solo respondieron consultas reales (**A-D1 parcial**) y ninguna fuente descubierta produjo todavía
+  un canal reproducible validado (**A-D7 abierto**). No se presenta como capacidad de producto terminada. El
+  informe histórico de la corrida está en
+  [`docs/operatividad/2026-12-15-informe-operatividad-descubrimiento.md`](docs/operatividad/2026-12-15-informe-operatividad-descubrimiento.md);
+  el estado vigente y los bloqueos están en
+  [`docs/operatividad/2026-12-15-bloqueos-externos.md`](docs/operatividad/2026-12-15-bloqueos-externos.md).
 - **Limitación de alcance, no de autonomía:** la disponibilidad de los canales públicos varía; `unstable` no
   se exporta. El tope `max_channels` es first-come y el informe expone extraídos frente a entregados.
-- **Abierto y separado:** W3U sin especificación verificable; A-D9 (derechos de redistribución) sin declarar;
-  A16 sin reproductor independiente; A5/A17 en su propia dependencia. Cada criterio conserva su evidencia.
+- **Abierto y separado:** W3U sin especificación verificable; A16 sin reproductor independiente; A5/A17 en su
+  propia dependencia. **A-D9** quedó implementado con falla cerrada (`permission_unknown` por defecto para
+  fuentes descubiertas) y pruebas locales; las declaraciones de derechos reales las revisa el operador.
 - **"Autónomo" cubre dos sentidos que aquí se distinguen:** *autonomía de ejecución* (sin backend propio,
-  local) y *autonomía de descubrimiento* (busca fuentes por sí mismo). Ambas están implementadas y la segunda
-  tiene evidencia real; ninguna se declara más allá de lo observado.
+  local) y *autonomía de descubrimiento* (busca fuentes por sí mismo). El motor está implementado y probado
+  localmente; la autonomía de descubrimiento no se declara validada contra Internet hasta una corrida real
+  autorizada reproducible.
 - La versión normativa anterior (validador de fuentes aportadas) se conserva verbatim en
   [`docs/historico/SPEC-v1-original-2026-12-13.md`](docs/historico/SPEC-v1-original-2026-12-13.md)
   (sha256 `6da42f65…3790`). No fue un fracaso: cumplió su especificación.
@@ -115,7 +119,7 @@ Cada principio se traduce en una condición comprobable, no en una intención:
 |---|---|
 | Completitud | El sistema cubre ingesta, detección, parsing, validación multimedia, clasificación y exportación. Un entregable que solo verifica URLs no cumple. |
 | Autonomía de ejecución | Se ejecuta sin backend propio ni servicio cloud obligatorio; solo requiere red hacia las fuentes. |
-| Autonomía de descubrimiento | Encuentra fuentes sin que el usuario aporte una lista; la entrada manual es semilla complementaria, no requisito. **Operativa con evidencia real (2026-12-15):** descubre repositorios, expande su árbol a listas raw, extrae canales y los valida L0–L5 (A-D1, A-D7, A-D8). A-D9/A16 abiertos. |
+| Autonomía de descubrimiento | Encuentra fuentes sin que el usuario aporte una lista; la entrada manual es semilla complementaria, no requisito. Motor implementado y probado localmente; **no operativo como capacidad validada** (A-D1 parcial, A-D7 abierto). A16 y W3U abiertos; A-D9 implementado con falla cerrada. |
 | Independencia | No importa, modifica ni depende de otra aplicación IPTV. Los reproductores son herramientas de prueba externas. |
 | Automatización | De fuente a `ListaIPTV.m3u` sin intervención por canal. |
 | Veracidad | Ningún canal se declara funcional por DNS, TCP o HTTP 200. Requiere evidencia multimedia (§9). |
@@ -477,11 +481,11 @@ Estado actual: Fase 0 cerrada y ratificada (D1–D8). Fase 1 entregada, corregid
 el propietario el 2026-12-13** (evidencia primaria en `SPEC.md` §24: mensaje del propietario de las 21:21:27
 que declara la aprobación formal y abre Fase 2). Fase 2 implementada y con suite verde (`go test ./...`,
 `go vet`, `gofmt`), **pendiente de revisión del usuario**. Fase 1 bis entregada y **aprobada por el
-propietario el 2026-12-14**; Fase 2 bis (motor de descubrimiento) implementada y **operativa en
-descubrimiento desde el 2026-12-15** (`F2B-10`, Fase 4): sin `--input`, sin lista y sin URL inicial descubrió
-repositorios reales, expandió su árbol, extrajo 2291 canales y validó 3 con L5 (`advance.ok`), exportando
-`ListaIPTV.m3u`; A-D1, A-D7 y A-D8 quedan **cumplidos con evidencia real**. A-D9 (derechos), A16
-(reproductor) y W3U siguen abiertos y son independientes. El
+propietario el 2026-12-14**; Fase 2 bis (motor de descubrimiento) implementada y con pruebas locales, pero
+**no operativa como capacidad validada**: las APIs públicas respondieron consultas reales (A-D1 parcial) y
+ninguna fuente descubierta produjo aún un canal reproducible validado (A-D7 abierto, según `AGENTS.md`). La
+corrida histórica `F2B-10`/Fase 4 se conserva como informe, no como cierre de criterio. A16 (reproductor) y
+W3U siguen abiertos; A-D9 quedó implementado con falla cerrada en el cierre Fase 5 (2026-12-15). El
 repositorio está publicado en GitHub como `guigerdts/ScannerIPTV`
 (público desde 2026-12-14, rama `main`, commit inicial `0e01abe`). `.gitignore` excluye `bin/`, `runs/`,
 `ListaIPTV.m3u`, `.codegraph/` y los temporales de compilación y pruebas. Los informes de `docs/auditoria/`
@@ -609,9 +613,37 @@ conservan el estado histórico del momento en que se escribieron (rama `master`,
   exportados; `unstable` no se exporta (D5).
 - [x] `--resume` real: frontier reabierto, 0 documentos re-descargados, 114 candidatos recomputados URL-blind.
 - [x] Suite: `CGO_ENABLED=0 go test ./... -count=1` verde (22 paquetes), `go vet` limpio, `gofmt` limpio.
-- **A-D1, A-D7 y A-D8 cumplidos con evidencia real.** A-D9, A16 y W3U siguen abiertos.
+- **Estado vigente:** A-D1 parcial y A-D7 abierto según `AGENTS.md`; la corrida se conserva como informe
+  histórico y no se presenta como descubrimiento validado. A16 y W3U siguen abiertos.
 - **Evidencia:** `docs/operatividad/2026-12-15-informe-operatividad-descubrimiento.md`,
   `docs/operatividad/extension-contrato-fase-4.md`, `docs/operatividad/herramientas-verificadas.md`.
+
+### Fase 5 — Cierre integral de pendientes (2026-12-15)
+
+- [x] G-6: una sola decisión L3 coherente en `inspectDirect` (`TestInspectDirectSingleL3DecisionLocalShort`,
+  `TestInspectDirectSingleL3DecisionRemoteShort`).
+- [x] G-2/G-5: cancelación antes del rename → sin artefacto y salida 3; rename confirmado → publicado aunque
+  se cancele después; resumen con código de salida real; re-ejecución idempotente (`app.Report.Published`/
+  `Cancelled`, `ExitForRun`; `TestPublishedResultSurvivesCancellationAfterRename`,
+  `TestCancelledBeforePublishReturnsCancelled`, `TestRunRepublishIsIdempotent`).
+- [x] Selección de archivos de repositorio por contenido/estructura con cotas y descartes nombrados
+  (`repository.go`; `TestRunRepositoryContentSelectionDiscardsFalsePositives`).
+- [x] A-D9: condiciones de uso trazables y falla cerrada; `authorized`/`license_declared`/`not_applicable`
+  exportan, `permission_unknown`/`restricted`/`prohibited` no; filtro independiente de D5; `--source-rights`
+  valida declaraciones; redacción D6 en `run.json`/`report.json`/procedencia
+  (`internal/contract/rights.go`, `TestRunRightsAreFailClosedAndTraceable`,
+  `TestAutonomousDiscoveryToExport`).
+- [x] A16: fixture de contrato M3U (`internal/m3u/testdata/a16-compat.m3u`,
+  `TestA16CompatibilityFixtureRoundTrip`) y documento
+  `docs/operatividad/a16-contrato-salida-m3u.md`; interoperabilidad real pendiente externa.
+- [x] Deudas G-1/G-3/G-4/G-7: `limits.sniff_bytes`/`limits.probe_prefix_bytes` configurables, `localGet` sin
+  fallback, temporales L4 bajo `TMPDIR`; símbolos muertos eliminados.
+- [x] `-race` bloqueado por entorno (documento `docs/operatividad/bloqueo-race-arm64.md`) con pruebas
+  alternativas de estrés/interleaving/idempotencia (no equivalentes a TSAN).
+- [x] W3U y bloqueos externos: `docs/operatividad/2026-12-15-bloqueos-externos.md`; W3U sigue
+  `unsupported_format`/`w3u.unsupported` sin implementar por conjetura.
+- **Matriz maestra:** `docs/operatividad/2026-12-15-matriz-maestra-cierre.md`; ticket:
+  `odd/tasks/fase-5-cierre-integral.md`.
 
 ### Fase 3 — Pruebas reales
 
@@ -689,22 +721,23 @@ Ninguno se marca sin evidencia reproducible.
 
 ### 15.1 Criterios de descubrimiento (v2)
 
-- [x] **A-D1 Descubrimiento real** — **CUMPLIDO 2026-12-15.** Descubrió fuentes IPTV reales con proveedores
-  reales permitidos (`github`, `gitlab`), sin `--input` y sin mock. Evidencia: consultas `iptv-org iptv`/
-  `free-tv`, fecha 2026-12-15, referencia pública `Free-TV/IPTV` (también `iptv-org/iptv`, `artxia/FreedTV`,
-  `vbskycn/iptv`), URL raw extraída y detectada como `playlist_m3u`. Informe:
-  `docs/operatividad/2026-12-15-informe-operatividad-descubrimiento.md`.
+- [ ] **A-D1 Descubrimiento real — PARCIAL/BLOQUEADO_EXTERNO.** Las APIs públicas de proveedores permitidos
+  (`github`, `gitlab`) respondieron consultas reales, pero según `AGENTS.md` el descubrimiento no se declara
+  operativo ni validado contra Internet hasta una corrida real autorizada reproducible. Informe histórico:
+  `docs/operatividad/2026-12-15-informe-operatividad-descubrimiento.md`; estado vigente:
+  `docs/operatividad/2026-12-15-bloqueos-externos.md`.
 - [ ] A-D2 Expande referencias hasta el límite y se detiene con motivo registrado
 - [ ] A-D3 Distingue y registra H1–H9 sin colapsarlos
 - [ ] A-D4 Respeta `robots.txt`/ToS y no evade controles
 - [ ] A-D5 Conserva procedencia y descartes redactados
 - [ ] A-D6 Solo exporta canales descubiertos con L5 bajo D5
-- [x] **A-D7 Extracción real** — **CUMPLIDO 2026-12-15.** 2291 canales extraídos de una fuente descubierta
-  parseable (`Free-TV/IPTV/playlist.m3u8` y documentos vecinos), con URL íntegra; 48 entregados al validador.
-- [x] **A-D8 Validación multimedia real** — **CUMPLIDO 2026-12-15.** L5 con avance sobre bytes reales
-  (`advance.ok`, parser propio) en 3 canales públicos accesibles sin evasión; 2 en la corrida de
-  reproducibilidad. No exige permiso de redistribución.
-- [ ] **A-D9 Derechos** — condiciones registradas; no se exporta sin permiso de redistribución. **ABIERTO.**
+- [ ] **A-D7 Extracción real — ABIERTO.** El motor de extracción está implementado y probado localmente, pero
+  ninguna fuente descubierta produjo aún un canal reproducible de punta a punta (`AGENTS.md`).
+- [ ] **A-D8 Validación multimedia real — PARCIAL.** L5 local con bytes reales está verificado; la
+  reproducibilidad sobre una fuente descubierta real depende de A-D7.
+- [x] **A-D9 Derechos** — condiciones registradas y exportación con falla cerrada (`permission_unknown` por
+  defecto en fuentes descubiertas; `--source-rights` para declaraciones revisadas). Probado localmente; las
+  declaraciones reales de fuentes las revisa el operador (ver `docs/operatividad/2026-12-15-bloqueos-externos.md`).
 
 **Independencia:** descubrimiento (A-D1), extracción (A-D7), validación (A-D8), reproductor (A16) y derechos
 (A-D9) son criterios separados. Un fallo en uno no se presenta como resultado de otro.
