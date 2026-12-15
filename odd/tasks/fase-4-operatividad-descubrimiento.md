@@ -68,7 +68,9 @@ runner `CGO_ENABLED=0 go test ./... -count=1`.
 - **T7** (S10) — `--resume` y reproducibilidad sobre la corrida real. Estado: hecho;
   frontier reabierto con 0 documentos re-descargados y corrida C reproducible.
 - **T8** (S10, S11) — GGA/code-review, `go vet`, `gofmt`, suite completa, commits por
-  unidad, push y verificación de SHA remoto. Estado: en curso.
+  unidad, push y verificación de SHA remoto. Estado: hecho; GGA `PASSED`, tres commits
+  (`17262f7` motor de árbol y capa de proveedores, `652c768` orquestación/config/CLI,
+  `4944693` documentación), `origin/main` verificado.
 
 ## Log
 
@@ -157,3 +159,11 @@ runner `CGO_ENABLED=0 go test ./... -count=1`.
   candidato con URL inválida como descarte nombrado (`url.invalid`). Pruebas nuevas:
   T-RUN-31 (RED verificado con el defecto restaurado en copia scratch: 1 documento en vez
   de 2) y T-CRAWL-31 para el backoff configurable.
+- **L18.** Quinta pasada de GGA (`--no-cache`) sobre el conjunto corregido: `PASSED`, sin
+  hallazgos. Cierre de la unidad: `gofmt` limpio, `go vet ./...` limpio, suite completa
+  verde; tres commits de trabajo con `assess` por commit (`medium/under_budget`,
+  `medium/under_budget`, `passive/passive`, `review_due=false` en los tres, sin revisión
+  automática requerida); push normal `62cfd2c..4944693` y `origin/main` = `4944693`
+  verificado con `git rev-parse`. `make race` sigue no soportado en `android/arm64`
+  (preexistente, riesgos G-2/G-6 abiertos). Estado de criterios sin cambios respecto de
+  L7–L9: A-D1/A-D7/A-D8 cumplidos con evidencia real; A-D9, A16 y W3U abiertos.
