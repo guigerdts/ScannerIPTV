@@ -35,10 +35,10 @@ S12. Git: preservar cambios locales; prohibido `reset --hard`, `clean`, `stash` 
 - T2 — Política de responsabilidad: eliminar gate de derechos y `--source-rights`; exportación solo D5/L5; advertencia en CLI. S2,S3,S4. inline. HECHO. RED: `TestAutonomousDiscoveryToExport` falló con «exportación sin declaración de derechos: exit 1, se esperaba 0»; `TestUsageIncludesResponsibilityNotice` falló sin la advertencia. GREEN: paquetes `cli`, `e2e`, `classify`, `journal`, `source`, `discovery` OK.
 - T3 — Independencia y A16: quitar `CoperNicoTV` y A16; renombrar contrato M3U propio. S5. inline. HECHO. `git mv a16-compat.m3u → contrato-salida.m3u`; `TestOutputContractFixtureRoundTrip` verde; sin referencias a `CoperNicoTV` fuera del ticket de la orden.
 - T4 — Reconciliación documental A-D1/A-D7/A-D8/A-D6/W3U/A16/`-race`. S6,S8. inline. HECHO. README, AGENTS, SPEC (enmienda justificada), matriz, bloqueos, contrato M3U y docs de fase anotados.
-- T5 — CI Linux `-race`. S7. inline. HECHO (workflow creado); ejecución real pendiente del push.
-- T6 — GGA sin caché. S10. inline. EN CURSO.
-- T7 — Verificación final completa. S11. inline.
-- T8 — Commits por unidad, push, verificación de SHA, informe de 19 secciones. S12. inline.
+- T5 — CI Linux `-race`. S7. inline. HECHO: workflow ejecutado en GitHub Actions; primer run falló por dos carreras en tests y fue corregido; runs posteriores en `success` (ver L6, L8, L9).
+- T6 — GGA sin caché. S10. inline. HECHO: `gga run --no-cache` → `STATUS: PASSED` sobre el código de producción (excluye `*_test.go`); commits posteriores solo tocaron pruebas y documentación.
+- T7 — Verificación final completa. S11. inline. HECHO: `gofmt -l .` vacío, `vet` OK, build `-trimpath` OK, suite completa 22 paquetes `ok` sobre `65d8f54`.
+- T8 — Commits por unidad, push, verificación de SHA, informe de 19 secciones. S12. inline. HECHO: 9 commits convencionales, push normal a `main`, local = remoto en `65d8f54` (y en el commit documental posterior).
 
 ## Log
 
@@ -136,3 +136,13 @@ pasó en run 49724301701). Local = remoto en `c6d914c6364d3cdb2fb9be4e52676c83ff
 Suite local completa verde (22 paquetes `ok`), `gofmt -l .` vacío, `vet` y build
 `-trimpath` limpios; GGA `STATUS: PASSED` sobre el código (los cambios posteriores son
 `solo *_test.go` y documentación, fuera del patrón de GGA).
+
+L9 (2026-12-16): cierre de T5–T8. Run 49760464920 en `success` sobre `65d8f54`
+(CI del último commit documental; local = remoto). Verificación final repetida sobre
+`65d8f54`: `gofmt -l .` vacío, `CGO_ENABLED=0 go vet ./...` OK, build `-trimpath`
+OK, `CGO_ENABLED=0 go test ./... -count=1` 22 paquetes `ok`. `gga run --no-cache`
+se ejecutó sobre el código de producción hasta `STATUS: PASSED`; sobre un árbol
+limpio GGA informa «No matching files staged», y se comprobó diff vacío en `.go`
+de producción desde `aa3c5b5` (solo cambiaron `*_test.go` y docs). Queda como
+pendiente externo A5/A17 (requiere fuente autorizada) y la limitación local de
+`-race` (medido en CI Linux, verde).
