@@ -129,3 +129,10 @@ propiedad (el flujo dura 2.4 s > 2 s de silencio, así que sin reprogramar en ca
 lectura el test falla): 5/5 verde; RED con `arm()` desactivado: timeout a los 2 s.
 Sin cambios de código de producto; GGA no ve `*_test.go`. Suite completa verde (22
 paquetes `ok`), `gofmt`/`vet`/build limpios.
+
+L8 (2026-12-16): push final de la corrección del test (`c6d914c`) y segunda pasada de CI
+real: run 49759992119 en `success` (el push intermedio de documentación `7c4205e` también
+pasó en run 49724301701). Local = remoto en `c6d914c6364d3cdb2fb9be4e52676c83ff0deb4d`.
+Suite local completa verde (22 paquetes `ok`), `gofmt -l .` vacío, `vet` y build
+`-trimpath` limpios; GGA `STATUS: PASSED` sobre el código (los cambios posteriores son
+`solo *_test.go` y documentación, fuera del patrón de GGA).

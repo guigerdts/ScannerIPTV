@@ -24,7 +24,9 @@ declara soportada, verificada ni cerrada por compilación o suite verde.
   `TestRunResumeSkipsTerminalTasks`, más los de cuota de GitHub/GitLab). Eran defectos del código de prueba,
   no del motor. Se sustituyeron por `atomic.Int64` y la ejecución posterior
   ([run 49724028944](https://github.com/guigerdts/ScannerIPTV/actions/runs/49724028944), commit `44561e9`)
-  terminó en **`success`**. La limitación local subsiste; la medición de carreras existe y está limpia.
+  terminó en **`success`**, y la ejecución final sobre `c6d914c` (run
+  [49759992119](https://github.com/guigerdts/ScannerIPTV/actions/runs/49759992119)) también. La limitación
+  local subsiste; la medición de carreras existe y está limpia.
 - **Responsable:** CI.
 
 ## Variabilidad de fuentes públicas

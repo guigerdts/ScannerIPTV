@@ -648,9 +648,11 @@ conservan el estado histórico del momento en que se escribieron (rama `master`,
 - [x] `-race`: limitación local android/arm64 documentada (`docs/operatividad/bloqueo-race-arm64.md`) y CI
   Linux con `CGO_ENABLED=1 go test -race ./... -count=1` (`.github/workflows/race.yml`), **ejecutado con
   resultado real**: run [49724028944](https://github.com/guigerdts/ScannerIPTV/actions/runs/49724028944)
-  `success` sobre `44561e9`. La primera ejecución (run 49723293081) falló con dos `DATA RACE` en contadores
-  de prueba de `internal/discovery`; se sincronizaron con `atomic` y el detector quedó limpio. Las pruebas
-  alternativas de estrés no se presentan como equivalentes a TSAN.
+  `success` sobre `44561e9`, y de nuevo `success` sobre `c6d914c` (run
+  [49759992119](https://github.com/guigerdts/ScannerIPTV/actions/runs/49759992119)) tras ampliar el margen
+  temporal de un test inestable de `internal/transport`. La primera ejecución (run 49723293081) falló con
+  dos `DATA RACE` en contadores de prueba de `internal/discovery`; se sincronizaron con `atomic` y el
+  detector quedó limpio. Las pruebas alternativas de estrés no se presentan como equivalentes a TSAN.
 - [x] W3U y limitaciones: `docs/operatividad/2026-12-15-bloqueos-externos.md`; W3U es formato no soportado
   (`unsupported_format`/`w3u.unsupported`), sin implementar por conjetura y sin bloquear el cierre.
 - **Matriz maestra:** `docs/operatividad/2026-12-15-matriz-maestra-cierre.md`; ticket:
@@ -864,7 +866,8 @@ explícito, sin implementar por conjetura y sin bloquear el cierre.
   política; no se detectó en el código ni en las pruebas. El resto de cabeceras se elimina.
 - **Carreras: medidas en CI, no localmente.** `make race` no corre en `android/arm64`; el CI Linux
   (`.github/workflows/race.yml`) ejecuta `CGO_ENABLED=1 go test -race ./... -count=1` y pasó sobre `44561e9`
-  (run [49724028944](https://github.com/guigerdts/ScannerIPTV/actions/runs/49724028944)). La primera corrida
+  y sobre el HEAD final `c6d914c` (runs [49724028944](https://github.com/guigerdts/ScannerIPTV/actions/runs/49724028944)
+  y [49759992119](https://github.com/guigerdts/ScannerIPTV/actions/runs/49759992119)). La primera corrida
   detectó dos carreras en el código de prueba del descubrimiento, ya corregidas con `atomic`.
 - **A17 pendiente.** La reproducción real de canales de prueba autorizados no puede demostrarse sin fuente
   autorizada. La compatibilidad con un reproductor externo es opcional y no es criterio de aceptación.
