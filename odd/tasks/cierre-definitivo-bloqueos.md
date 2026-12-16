@@ -118,3 +118,14 @@ Regresiones nuevas: `TestHasW3USignature`, `TestExtractKeepsHostPortReferences`,
 `TestRunCountsDuplicateURLCWarning`.
 
 L2 (2026-12-16): T1–T5 completados. Evidencia verde: `gofmt -l .` vacío, `CGO_ENABLED=0 go vet ./...` limpio, `CGO_ENABLED=0 go test ./... -count=1` con 22 paquetes `ok`, build `-trimpath` en `/tmp/iptvscan-final`. Siguiente: GGA sin caché, re-verificación tras GGA, commits y push.
+
+L7 (2026-12-16): la verificación final detectó un test inestable preexistente
+(`TestBodyIdleTimeoutDoesNotFireOnActiveStream`): 6 de 30 corridas fallaban con
+`net.read_timeout` pese a un flujo activo. Causa raíz medida: el planificador de este
+entorno produce pausas de 350–450 ms (un `time.Sleep(40ms)` aislado tardó 449 ms),
+mayores que el silencio permitido por el test (200 ms); el vigilante actuó bien y el
+defecto era del margen temporal del test. Se amplió el margen conservando la
+propiedad (el flujo dura 2.4 s > 2 s de silencio, así que sin reprogramar en cada
+lectura el test falla): 5/5 verde; RED con `arm()` desactivado: timeout a los 2 s.
+Sin cambios de código de producto; GGA no ve `*_test.go`. Suite completa verde (22
+paquetes `ok`), `gofmt`/`vet`/build limpios.

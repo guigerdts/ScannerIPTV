@@ -428,17 +428,27 @@ func TestBodyIdleTimeout(t *testing.T) {
 }
 
 // Un cuerpo que fluye no debe disparar el vigilante.
+// El flujo dura más que el silencio permitido para que el caso siga siendo
+// significativo (sin reprogramar en cada lectura, el vigilante dispararía a
+// mitad del flujo), pero el margen frente a pausas del planificador es amplio:
+// en este entorno un time.Sleep(40ms) aislado puede tardar más de 400ms y con
+// un silencio de 200ms el servidor de prueba disparaba falsos positivos.
 func TestBodyIdleTimeoutDoesNotFireOnActiveStream(t *testing.T) {
+	const (
+		silence = 2 * time.Second
+		chunks  = 60
+		gap     = 40 * time.Millisecond
+	)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fl, _ := w.(http.Flusher)
-		for i := 0; i < 10; i++ {
+		for i := 0; i < chunks; i++ {
 			if _, err := io.WriteString(w, "dato"); err != nil {
 				return
 			}
 			if fl != nil {
 				fl.Flush()
 			}
-			time.Sleep(40 * time.Millisecond)
+			time.Sleep(gap)
 		}
 	}))
 	defer srv.Close()
@@ -448,7 +458,7 @@ func TestBodyIdleTimeoutDoesNotFireOnActiveStream(t *testing.T) {
 		DNS:           2 * time.Second,
 		Connect:       2 * time.Second,
 		TLS:           2 * time.Second,
-		Read:          200 * time.Millisecond,
+		Read:          silence,
 		MaxRedirects:  3,
 	})
 	resp, err := mustGet(t, f, srv.URL)
@@ -460,7 +470,7 @@ func TestBodyIdleTimeoutDoesNotFireOnActiveStream(t *testing.T) {
 	if err != nil {
 		t.Fatalf("lectura de un flujo activo no debe fallar: %v", err)
 	}
-	if len(got) != 40 {
-		t.Fatalf("bytes: %d, se esperaban 40", len(got))
+	if len(got) != chunks*len("dato") {
+		t.Fatalf("bytes: %d, se esperaban %d", len(got), chunks*len("dato"))
 	}
 }
