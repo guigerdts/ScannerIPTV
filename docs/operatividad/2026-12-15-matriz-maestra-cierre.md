@@ -52,7 +52,7 @@ PARTIAL, FAILED, MISSING, UNSUPPORTED, AMBIGUOUS, SUPERSEDED. No existe un estad
 | G-5 resumen ignora `exit` | deuda existente | Resumen muestra la salida real | `app.go` `writeSummary` |
 | G-6 L3 contradictoria en `inspectDirect` | FAILED (riesgo abierto) | Decisión L3 única y coherente | `validator.go`; tests nuevos |
 | G-7 temporal L4 fuera de TMPDIR | deuda existente | `os.CreateTemp` respeta `TMPDIR`/scratch documentado; prueba de limpieza | `validator.go`; `TestFlowI_Cancellation` |
-| `-race` (TSAN) | CI Linux pendiente de ejecución | Workflow `.github/workflows/race.yml` con `CGO_ENABLED=1 go test -race ./... -count=1`; la limitación local android/arm64 no es bloqueo de producto; ver `docs/operatividad/bloqueo-race-arm64.md` |
+| `-race` (TSAN) | Verificado en CI Linux | Workflow `.github/workflows/race.yml` con `CGO_ENABLED=1 go test -race ./... -count=1`; run 49724028944 (`success`) y run 49759992119 (`success`); la limitación local android/arm64 no es bloqueo de producto; ver `docs/operatividad/bloqueo-race-arm64.md` |
 | Selección por extensión en repositorios | PARTIAL/limitación | Selección por contenido/estructura con cotas y descartes nombrados | `repository.go`; tests locales |
 
 ## Ejecución real de referencia
@@ -60,6 +60,7 @@ PARTIAL, FAILED, MISSING, UNSUPPORTED, AMBIGUOUS, SUPERSEDED. No existe un estad
 - Baseline de la orden: `CGO_ENABLED=0 go test ./... -count=1` (ver `Log` del ticket y
   salida final; suite verde de paquetes de la base `5e40d21`).
 - Evidencia de descubrimiento real: `docs/operatividad/2026-12-15-informe-operatividad-descubrimiento.md`.
-- `-race`: no ejecutable en android/arm64 local; se añade CI Linux con
-  `CGO_ENABLED=1 go test -race ./... -count=1` (`.github/workflows/race.yml`). La
-  limitación local no se presenta como equivalente a TSAN.
+- `-race`: no ejecutable en android/arm64 local; el CI Linux con
+  `CGO_ENABLED=1 go test -race ./... -count=1` (`.github/workflows/race.yml`) quedó ejecutado:
+  run 49724028944 (`success` sobre `44561e9`) y run 49759992119 (`success` sobre `c6d914c`).
+  La limitación local no se presenta como equivalente a TSAN.

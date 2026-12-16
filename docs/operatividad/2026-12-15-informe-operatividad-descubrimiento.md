@@ -1,9 +1,11 @@
 # Informe de operatividad real del descubrimiento — 2026-12-15
 
-> **Nota de vigencia (2026-12-16).** Este documento se conserva como evidencia histórica de la corrida; no se
+> **ESTADO HISTÓRICO (nota de vigencia 2026-12-16).** Este documento se conserva como evidencia histórica de la corrida; no se
 > reescribe ningún resultado observado. Posteriormente el propietario adaptó A-D9 a una política de
 > responsabilidad del usuario (sin compuerta de derechos) y retiró A16 como criterio de compatibilidad con un
-> reproductor externo. A-D1, A-D7 y A-D8 siguen verificados por lo aquí registrado.
+> reproductor externo. **ESTADO VIGENTE:** A-D1, A-D7 y A-D8 siguen verificados por lo aquí registrado, y
+> A-D9 rige por la política de responsabilidad vigente; las limitaciones vigentes están en
+> `docs/operatividad/2026-12-15-bloqueos-externos.md`.
 
 Este informe registra la evidencia observada al ejecutar `iptvscan discover` **sin
 `--input`, sin lista y sin URL inicial** sobre proveedores públicos reales, con

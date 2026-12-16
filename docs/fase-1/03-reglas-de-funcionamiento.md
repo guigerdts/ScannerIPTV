@@ -1,5 +1,10 @@
 # Fase 1 — Reglas de funcionamiento
 
+> **ESTADO HISTÓRICO (Fase 1, 2026-12-13).** Documento aprobado como contrato de validación; las
+> referencias a A16/A17 y a pendientes externos reflejan la fecha. **ESTADO VIGENTE (2026-12-16):** A16
+> se retiró como criterio y A17 no es criterio; la compatibilidad se verifica con el contrato M3U propio y
+> la importación en un reproductor externo es opcional del operador. Ver `README.md` y `SPEC.md` §31.
+
 Todo parámetro mencionado aquí es **configuración con default documentado**, no constante oculta (R8, R9).
 Ningún valor se considera validado con fuentes reales: los defaults son puntos de partida medibles.
 

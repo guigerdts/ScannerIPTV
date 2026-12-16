@@ -1,6 +1,10 @@
 # 15 — Cierre contractual C-01…C-12
 
-**FASE 1 BIS — DISEÑO DE CONTRATOS — NO IMPLEMENTADO.** Este documento cierra **documentalmente** las
+> **ESTADO HISTÓRICO (2026-12-14).** Cierre documental de contratos de diseño. **ESTADO VIGENTE
+> (2026-12-16):** los contratos fueron aprobados el 2026-12-14 y su implementación (Fases 2 bis y 4) quedó
+> validada con corridas reales el 2026-12-15; el estado vigente está en `README.md` y `SPEC.md` §31.
+
+**FASE 1 BIS — DISEÑO DE CONTRATOS — NO IMPLEMENTADO (histórico).** Este documento cierra **documentalmente** las
 correcciones de consistencia contractual C-01…C-12 sobre `docs/fase-1-bis/`. **No** implementa Fase 2 bis,
 **no** modifica código, **no** añade dependencias y **no** toca `SPEC.md`, `go.mod`, `go.sum` ni ningún `.go`.
 

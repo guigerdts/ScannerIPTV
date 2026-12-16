@@ -1,9 +1,9 @@
 # AGENTS.md
 
 Greenfield repo. Read `README.md` (operational source of truth: decisions, contracts, roadmap),
-`SPEC.md` (original normative spec, verbatim), `docs/fase-0/` (environment, tech comparison, ratified
+`SPEC.md` (normative spec; dated corrections are recorded in its text), `docs/fase-0/` (environment, tech comparison, ratified
 D1–D8, architecture, traceability, test plan) and `docs/fase-1/` (contracts, states and warnings, operating
-rules — **delivered, not approved**) before planning. This file records only what an agent would otherwise
+rules — **approved by the owner on 2026-12-13**) before planning. This file records only what an agent would otherwise
 get wrong.
 
 ## Project
@@ -52,8 +52,9 @@ inside Termux with no cloud backend of our own.
 - Never reduce scope downward (basic URL checker) or sideways (GUI, channel admin panel, player).
 - No DRM, geoblock, auth, rate-limit, or access-control evasion. Only sources and credentials the user is
   authorized to use.
-- Do not import, depend on, or modify any external IPTV player project. Independent players are test tools
-  for the final artifact only.
+- Do not import, depend on, or modify any external IPTV player project. Output validation is governed by
+  the project's own M3U output contract; an operator's optional check in an external player is never a
+  requirement or acceptance criterion.
 - Mocks and local mock servers prove pipeline mechanics and unit behavior; they never substitute for
   integration evidence from real authorized sources, and never count as acceptance proof. Never fabricate,
   extrapolate, or hand-wave a pass.

@@ -52,7 +52,11 @@ Comando equivalente de la herramienta: la sonda está registrada en
 - **Condición de resolución:** ejecutar `CGO_ENABLED=1 go test -race ./... -count=1`
   en Linux amd64/arm64 nativo (no PRoot) o en un entorno CI con soporte TSAN.
 - **Responsable:** entorno/CI del proyecto.
-- **Prueba pendiente:** suite `-race` completa en entorno soportado.
+- **Resultado vigente (2026-12-16):** cumplido en CI Linux (`.github/workflows/race.yml`):
+  run 49724028944 (`success` sobre `44561e9`) y run 49759992119 (`success` sobre
+  `c6d914c`). La primera corrida (49723293081) falló por dos carreras en código de prueba,
+  ya corregidas con `atomic`. La limitación local `android/arm64`/PRoot subsiste y no es
+  bloqueo de producto; la medición de carreras en CI está limpia.
 
 ## Alternativas aplicadas (no equivalentes)
 

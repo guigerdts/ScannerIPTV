@@ -1,5 +1,9 @@
 # Fase 0 — Arquitectura propuesta
 
+> **ESTADO HISTÓRICO (Fase 0).** Diseño previo a la implementación; el estado vigente está en
+> `README.md` y `docs/operatividad/2026-12-15-matriz-maestra-cierre.md`. La compatibilidad de salida se
+> verifica con el contrato M3U propio, sin depender de un reproductor externo.
+
 Diseño previo a la implementación. Ningún componente está escrito todavía. Base tecnológica: **Go 1.27,
 stdlib, sin CGO**, con `ffprobe` como único proceso externo (sujeto a ratificación de D1).
 

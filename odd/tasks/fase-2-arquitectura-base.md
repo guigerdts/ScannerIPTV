@@ -1,5 +1,9 @@
 # Fase 2 — Arquitectura base y contratos ejecutables
 
+> **ESTADO VIGENTE (2026-12-16):** fase implementada y probada localmente; `-race` verificado en CI Linux
+> (runs 49724028944 y 49759992119); W3U es formato no soportado con motivo explícito (sin adaptador, no
+> bloquea el cierre). Las menciones históricas de este ticket se conservan como registro.
+
 Objetivo: implementar la base ejecutable del scanner en Go 1.27 (stdlib, sin CGO), con contratos de Fase 1,
 pruebas y evidencia reproducible.
 Rama: `main` (repo publicado 2026-12-14; ver `README.md` §14). Runner: `go test ./...`.
@@ -37,7 +41,7 @@ Rama: `main` (repo publicado 2026-12-14; ver `README.md` §14). Runner: `go test
 - T9 journal (`internal/journal`) y publicación atómica (`internal/atomicfile`) — inline — ✅ hecho — S10, S9
 - T10 jobs y orden (`internal/jobs`) — inline — ✅ hecho — S8, S9
 - T11 adaptadores HLS/DASH/Xtream/W3U/XMLTV (`internal/adapters/...`, `internal/epg`) — inline — ✅ hecho
-  (W3U: adaptador de detección/nombre, **soporte real pendiente**) — S3, S5
+  (W3U: adaptador de detección/nombre; **formato no soportado** con motivo explícito, sin adaptador real) — S3, S5
 - T12 app + CLI + `cmd/iptvscan` — inline — ✅ hecho — S1–S11
 - T13 pruebas globales, revisión crítica y correcciones — inline — ✅ hecho — S11, S12
 - T14 cierre Fase 2: `.gitignore`, `ffprobe` sin red (barrera SSRF) y relación L4/L5 — inline — ✅ hecho — S6, S7

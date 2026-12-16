@@ -1,5 +1,11 @@
 # Fase 3 — Validación funcional real y pruebas end-to-end
 
+> **ESTADO VIGENTE (2026-12-16):** fase implementada y probada localmente; `-race` verificado en CI Linux.
+> A5 se verificó en su alcance local (URLs remotas y Xtream con servidores propios) y la ejecución contra
+> fuentes externas autorizadas queda a cargo del operador. La comprobación en un reproductor externo es
+> opcional y no es criterio de aceptación. Las menciones históricas de este ticket (A5/A16/A17, W3U sin
+> soporte, `-race` local) se conservan como registro de la fecha.
+
 Objetivo: demostrar comportamiento funcional verificable con medios reales, servidores de prueba propios y el
 CLI real, sin fuentes externas no autorizadas. Rama: `main` (repo publicado 2026-12-14). Runner: `go test ./...`.
 

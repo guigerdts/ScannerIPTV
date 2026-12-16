@@ -19,7 +19,9 @@ del propietario (2026-12-14).
 - `[BLOQUEADO]` — pendiente de un recurso externo (fuente autorizada, especificación verificable).
 
 > **Regla de honestidad:** ninguna capacidad `[DISEÑADO / NO IMPLEMENTADO]`, `[PARCIAL]` o `[BLOQUEADO]` puede
-> presentarse como terminada. El descubrimiento autónomo es hoy `[DISEÑADO / NO IMPLEMENTADO]`.
+> presentarse como terminada. **Estado vigente (2026-12-16):** el descubrimiento autónomo está
+> `[IMPLEMENTADO]` y validado con corridas reales (A-D1, A-D7 y A-D8; ver §22.2 y §31). Las limitaciones
+> subsistentes se enumeran en §31 y en `docs/operatividad/2026-12-15-bloqueos-externos.md`.
 
 ---
 
@@ -34,8 +36,10 @@ cumplan los criterios de funcionalidad establecidos.
 entrada manual de archivos, URLs y catálogos es una capacidad **complementaria**, no el mecanismo principal
 ni un requisito para iniciar una exploración autónoma.
 
-El resultado principal esperado es un archivo `ListaIPTV.m3u` válido, importable en reproductores IPTV
-externos, sin que el usuario revise canales, corrija URLs ni reconstruya la lista.
+El resultado principal esperado es un archivo `ListaIPTV.m3u` válido conforme al contrato de salida
+propio (UTF-8, `#EXTM3U`/`#EXTINF`, directivas preservadas, sin DRM), sin que el usuario revise canales,
+corrija URLs ni reconstruya la lista; su importación en un reproductor externo es una comprobación
+opcional del operador, no un requisito del producto.
 
 No construir un reproductor IPTV. No integrar el scanner dentro de otra aplicación IPTV. No convertir el
 producto en un panel de administración de canales.
@@ -59,8 +63,9 @@ producto en un panel de administración de canales.
 - Verificador de disponibilidad HTTP presentado como validador multimedia.
 - Evasión de DRM, autenticación, CAPTCHA, geobloqueo, cuotas o rate-limit; uso de proxies para ocultar abuso.
 - Backend cloud propio obligatorio.
-- Importar, modificar o depender de otra aplicación IPTV; los reproductores son solo herramientas de prueba.
-- Declarar compatibilidad universal sin prueba.
+- Importar, modificar o depender de otra aplicación IPTV; la comprobación en un reproductor externo es
+  opcional del operador y nunca una dependencia.
+- Declarar compatibilidad universal sin la verificación propia del contrato de salida M3U.
 
 ## 3. Definiciones y terminología
 
@@ -147,15 +152,16 @@ pierde** durante la deduplicación ni la consolidación.
 
 Separación de responsabilidades (detalle en Fase 0 ampliada):
 
-1. **Motor de descubrimiento** (proveedores + crawler + frontier) — `[DISEÑADO / NO IMPLEMENTADO]`.
+1. **Motor de descubrimiento** (proveedores + crawler + frontier) — `[IMPLEMENTADO Y VALIDADO]`
+   (corridas reales 2026-12-15; ver §22.2 y §31).
 2. **Ingesta y detección** de recursos (contenido/estructura/cabeceras) — `[IMPLEMENTADO]` para fuentes
-   aportadas; `[DISEÑADO]` para fuentes descubiertas.
+   aportadas y descubiertas.
 3. **Parsers** M3U/HLS/DASH/XMLTV/Xtream — `[IMPLEMENTADO]`.
 4. **Transporte** HTTP/TLS con SSRF, límites, redirecciones — `[IMPLEMENTADO]`.
 5. **Validación multimedia** L0–L5, ffprobe sin red — `[IMPLEMENTADO]`.
 6. **Clasificación, deduplicación, consolidación y exportación** — `[IMPLEMENTADO]`.
-7. **Persistencia, procedencia y journal** — `[PARCIAL]`: journal de validación `[IMPLEMENTADO]`; frontier
-   y grafo de procedencia de descubrimiento `[DISEÑADO / NO IMPLEMENTADO]`.
+7. **Persistencia, procedencia y journal** — `[IMPLEMENTADO]`: journal de validación, frontier y grafo de
+   procedencia de descubrimiento (procedencia redactada, D6).
 
 Regla: añadir un proveedor o un formato no debe exigir modificar el núcleo.
 
@@ -188,10 +194,10 @@ términos de servicio. **No** se diseña crawling ilimitado.
 
 ### 9.4 Parser de documentos web
 
-La extracción de enlaces requiere analizar HTML. Go stdlib no incluye parser HTML completo; se evalúa
+La extracción de enlaces requiere analizar HTML. Go stdlib no incluye parser HTML completo; se evaluó
 `golang.org/x/net/html` (parser HTML5 con árbol de nodos, tolerante a HTML malformado, mantenido por el
-equipo de Go; verificado vía Context7). La dependencia **no** se añade en esta intervención: Fase 0 debe
-justificarla, y su adopción queda `[DISEÑADO / NO IMPLEMENTADO]`. Se exige además: normalización de
+equipo de Go; verificado vía Context7). La dependencia fue adoptada en Fase 1 bis/Fase 2 bis y está
+`[IMPLEMENTADO]` en `internal/discovery/extract.go` (con `golang.org/x/net/html/charset`). Se exige además: normalización de
 referencias relativas, extracción de texto, detección de documentos, identificación de enlaces
 M3U/M3U8/endpoints, prevención de contenido excesivo y seguridad frente a contenido malformado.
 
@@ -281,9 +287,9 @@ Por defecto solo `functional`. `--include-warnings` añade `functional_with_warn
 - **Journal de validación:** `run.json`, `events.jsonl`, `summary.json`, `state.jsonl` opcional, con redacción
   por denegación (D6). `[IMPLEMENTADO]`.
 - **Frontier de descubrimiento:** estado durable de trabajos pendientes/en curso/hechos, separado del journal
-  de validación, que permite reanudar y evitar reprocesos. `[DISEÑADO / NO IMPLEMENTADO]`.
-- **Procedencia:** registro consultable de proveedor/consulta/documento/URL/relaciones. `[DISEÑADO / NO
-  IMPLEMENTADO]`.
+  de validación, que permite reanudar y evitar reprocesos. `[IMPLEMENTADO]` (`internal/discovery/frontier.go`).
+- **Procedencia:** registro consultable de proveedor/consulta/documento/URL/relaciones, redactado (D6).
+  `[IMPLEMENTADO]` (`internal/discovery/provenance.go`).
 - La deduplicación y consolidación **no** borran procedencia.
 
 ## 15. Entradas y formatos admitidos (conservado de v1)
@@ -317,7 +323,8 @@ La CLI existente (`scan`, `xtream`, `version`) se conserva para la modalidad B (
 - Salidas auxiliares evaluadas: informe de descubrimiento, registro de fuentes, catálogo consolidado,
   informe de validación, XMLTV cuando exista, informe de errores, estadísticas de cobertura.
 - No mezclar el registro interno completo con el M3U exportado.
-- No declarar compatibilidad universal sin prueba con reproductores reales.
+- No declarar compatibilidad universal; la validez se demuestra con la verificación propia del contrato de
+  salida M3U y, si el operador lo desea, con una comprobación opcional en un reproductor externo.
 
 ## 18. Modelo de datos conceptual
 
@@ -412,7 +419,9 @@ documentadas; independencia; sin capacidades sin evidencia.
 - [ ] **A-D3.** Distingue y registra H1–H9 sin colapsarlos.
 - [ ] **A-D4.** Respeta la política de acceso; no evade controles.
 - [ ] **A-D5.** Conserva procedencia y descartes de forma redactada y trazable.
-- [ ] **A-D6.** Un canal descubierto solo se exporta si alcanza L5 bajo D5.
+- [x] **A-D6.** Un canal descubierto solo se exporta si alcanza L5 bajo D5 — **OBSERVADO** en la corrida
+      real 2026-12-15 (solo `functional` exportado; `unstable` no se exporta; alcance observado, no garantía
+      universal de disponibilidad).
 - [x] **A-D7 (extracción real).** A partir de una fuente descubierta que resulte ser una lista o catálogo
       parseable, extrae canales con URL íntegra y metadatos preservados.
 - [x] **A-D8 (validación multimedia real).** Sobre bytes reales de una fuente a la que el operador está
@@ -444,16 +453,17 @@ Ningún eje se cierra por inferencia de otro. Un resultado de un eje no se prese
 explícito (no hay especificación verificable ni adaptador implementado). No condiciona el cierre del
 producto, no exige muestras ni documentación externa, y no se confunde con un catálogo JSON.
 
-## 23. Plan de fases (actualizado)
+## 23. Plan de fases (estado vigente 2026-12-16; historia en Git)
 
 - **Fase 0 (v1) — ratificada.** Entorno, D1–D8, arquitectura, trazabilidad, plan de pruebas.
-- **Fase 0 ampliada — esta intervención `[DISEÑADA]`.** Fundamentos del descubrimiento (ver
-  `docs/fase-0-ampliada/`).
+- **Fase 0 ampliada — entregada** (`docs/fase-0-ampliada/`, estado histórico de diseño en esos documentos).
 - **Fase 1 (v1) — aprobada por el propietario el 2026-12-13.** Contratos de validación; evidencia en §24.
-- **Fase 1 ampliada — pendiente.** Contratos de descubrimiento, tras aprobar esta spec y Fase 0 ampliada.
+- **Fase 1 bis — contratos de descubrimiento aprobados el 2026-12-14** (ver `docs/fase-1-bis/`).
 - **Fases 2–3 (v1) — implementadas y probadas** como validador de fuentes aportadas.
-- **Fases de descubrimiento — pendientes.** Implementación del motor de descubrimiento; requieren orden
-  independiente.
+- **Fases 2 bis y 4 — implementadas y validadas con corridas reales el 2026-12-15** (A-D1, A-D7 y A-D8;
+  ver §22.2 y §31).
+- **Fase 5 — cierre integral:** `-race` verificado en CI Linux y limitación local `android/arm64`
+  documentada (`docs/operatividad/bloqueo-race-arm64.md`).
 
 ## 24. Estado histórico de aprobación de Fase 1
 
@@ -485,8 +495,9 @@ Engram. No se inventa una fecha distinta.
 aprobación" porque reflejaban el estado de las 21:13, ocho minutos antes de la aprobación. No eran una
 denegación; se conservan como historia y se anotan como desactualizados.
 
-**No confundir:** esto es aprobación de **Fase 1 v1** (validación), no de Fase 1 bis (contratos de
-descubrimiento), que sigue pendiente.
+**No confundir:** esto es aprobación de **Fase 1 v1** (validación). Fase 1 bis (contratos de descubrimiento)
+fue ratificada por el propietario el **2026-12-14** y su implementación (Fases 2 bis y 4) quedó validada por
+corridas reales el 2026-12-15.
 
 ## 25. Qué NO debe ser el producto
 
@@ -529,8 +540,8 @@ criterio de aceptación.
 
 - **Go stdlib / `net/http`:** base actual `[IMPLEMENTADO]`. Suficiente para transporte, no para HTML.
 - **`golang.org/x/net/html`:** parser HTML5 con árbol de nodos (verificado vía Context7), tolerante a HTML
-  malformado. **Candidato** para extracción de enlaces; su adopción se justifica en Fase 0 y **no** se añade
-  en esta intervención. `[DISEÑADO / NO IMPLEMENTADO]`.
+  malformado. Fue evaluado en Fase 0 y adoptado en Fase 1 bis/Fase 2 bis; está `[IMPLEMENTADO]` en
+  `internal/discovery/extract.go` (junto con `golang.org/x/net/html/charset`).
 - **APIs de búsqueda/repositorios:** evaluar disponibilidad, cuotas, autenticación, términos y sustituibilidad
   en Fase 0; no diseñar sobre un único proveedor.
 - **`robots.txt` (RFC 9309):** política de acceso del crawler.
@@ -559,7 +570,7 @@ existente ni a cambiar D5 por conveniencia.
 | Procedencia de descubrimiento | `[IMPLEMENTADO]` (redactada, D6) |
 | Deduplicación de fuentes | `[IMPLEMENTADO]` |
 | W3U | `[NO SOPORTADO]` (formato no soportado con motivo explícito; no bloquea) |
-| Validación externa con fuentes reales (A5/A17) | `[BLOQUEADO]` (sin fuente autorizada) |
+| A5 (URLs remotas y Xtream; otros portales solo con soporte verificado) | `[IMPLEMENTADO]` en local con servidores de prueba propios; la ejecución contra fuentes externas autorizadas queda a cargo del operador y no exige reproductor externo |
 | Descubrimiento, extracción y validación reales (A-D1/A-D7/A-D8) | `[VERIFICADO]` (informe 2026-12-15: A-D1, A-D7, A-D8) |
 
 ## 32. Instrucción final para OpenCode

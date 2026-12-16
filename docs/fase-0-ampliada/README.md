@@ -1,6 +1,11 @@
 # Fase 0 ampliada — Fundamentos del descubrimiento autónomo
 
-**Estado: DISEÑADO / NO IMPLEMENTADO.** Estos documentos diseñan el producto definido por `SPEC.md` v2.
+> **ESTADO HISTÓRICO de diseño (2026-12-14).** Este directorio conserva los fundamentos de diseño del
+> descubrimiento y su texto original. **ESTADO VIGENTE (2026-12-16):** la capa de descubrimiento está
+> implementada y validada con corridas reales el 2026-12-15 (A-D1, A-D7, A-D8); W3U es formato no
+> soportado; la verificación de salida es propia; el estado vigente está en `README.md` y `SPEC.md` §31.
+
+**Estado histórico: DISEÑADO / NO IMPLEMENTADO.** Estos documentos diseñan el producto definido por `SPEC.md` v2.
 No existe código de descubrimiento, crawl, proveedores ni frontier. Nada de lo aquí descrito puede
 presentarse como terminado hasta que exista código y pruebas que lo demuestren.
 

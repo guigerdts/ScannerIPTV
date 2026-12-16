@@ -1,6 +1,12 @@
 # Fase 1 bis — Contratos del motor de descubrimiento
 
-**FASE 1 BIS — DISEÑO DE CONTRATOS — NO IMPLEMENTADO.** Este directorio contiene contratos, no código.
+> **ESTADO HISTÓRICO de diseño (2026-12-14).** Los documentos de este directorio son contratos de diseño
+> previos a la implementación y conservan su texto original. **ESTADO VIGENTE (2026-12-16):** Fase 1 bis
+> fue aprobada por el propietario el 2026-12-14; Fases 2 bis y 4 se implementaron y validaron con corridas
+> reales el 2026-12-15 (A-D1, A-D7, A-D8). El estado vigente está en `README.md`, `SPEC.md` §31 y
+> `docs/operatividad/2026-12-15-bloqueos-externos.md`.
+
+**FASE 1 BIS — DISEÑO DE CONTRATOS — NO IMPLEMENTADO (histórico).** Este directorio contiene contratos, no código.
 No existe motor de descubrimiento, proveedor, crawler, frontier ni extractor.
 
 ## Lectura recomendada (orden)

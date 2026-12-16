@@ -144,5 +144,6 @@ OK, `CGO_ENABLED=0 go test ./... -count=1` 22 paquetes `ok`. `gga run --no-cache
 se ejecutó sobre el código de producción hasta `STATUS: PASSED`; sobre un árbol
 limpio GGA informa «No matching files staged», y se comprobó diff vacío en `.go`
 de producción desde `aa3c5b5` (solo cambiaron `*_test.go` y docs). Queda como
-pendiente externo A5/A17 (requiere fuente autorizada) y la limitación local de
+pendiente externo A5 (alcance local verificado; ejecución contra fuentes externas a cargo del operador,
+sin reproductor externo como criterio) y la limitación local de
 `-race` (medido en CI Linux, verde).

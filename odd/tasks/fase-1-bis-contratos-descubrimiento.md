@@ -3,7 +3,10 @@
 **Objetivo:** cerrar contratos técnicos verificables para que Fase 2 bis pueda implementarse por TDD sin inventar interfaces, estados ni reglas.
 **Rama:** ninguna (sin operaciones Git). **Entrega:** documental. **Runner de pruebas:** `CGO_ENABLED=0 go test ./internal/<pkg>/...` (solo referencia; no se ejecutan pruebas de implementación en esta fase).
 
-**Estado global: CONTRATOS EN CONSTRUCCIÓN — NO IMPLEMENTADO.**
+**Estado histórico del ticket (2026-12-14): CONTRATOS EN CONSTRUCCIÓN — NO IMPLEMENTADO.**
+**ESTADO VIGENTE (2026-12-16):** Fase 1 bis aprobada por el propietario el 2026-12-14; su implementación
+(Fases 2 bis y 4) quedó validada con corridas reales el 2026-12-15. Este ticket se conserva como historia
+documental de la construcción de contratos.
 
 ## Specs
 

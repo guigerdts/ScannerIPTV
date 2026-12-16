@@ -1,5 +1,11 @@
 # Fase 4 — Operatividad real del descubrimiento
 
+> **ESTADO VIGENTE (2026-12-16):** fase implementada y validada con corridas reales el 2026-12-15; A-D1,
+> A-D7 y A-D8 quedaron verificados con evidencia reproducible. A-D9 rige por la política de responsabilidad
+> del usuario (sin compuerta de derechos); W3U es formato no soportado con motivo explícito y no bloquea el
+> cierre; A16 quedó retirado como criterio y A17 no existe como criterio. Las menciones históricas de este
+> ticket se conservan como registro.
+
 Objetivo: que `iptvscan discover` sin `--input`, sin lista y sin URL inicial descubra
 listas IPTV reales, extraiga canales, los valide L0–L5 y exporte `ListaIPTV.m3u`, con
 evidencia real y reproducibilidad. Rama `main`; entrega por unidades de trabajo locales;
