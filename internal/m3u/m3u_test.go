@@ -261,12 +261,12 @@ func TestHeaderAndTrailerDirectivesPreserved(t *testing.T) {
 	}
 }
 
-// A16: fixture de compatibilidad del contrato de salida M3U. Verifica que el
-// escritor conserva directivas de transporte, atributos, UTF-8 y URLs byte a byte,
-// y excluye la entrada con directiva DRM. La interoperabilidad con un reproductor
-// independiente real sigue pendiente (ver docs/operatividad/a16-contrato-salida-m3u.md).
-func TestA16CompatibilityFixtureRoundTrip(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("testdata", "a16-compat.m3u"))
+// Contrato de salida M3U propio: fixture de compatibilidad sintáctica. Verifica que
+// el escritor conserva directivas de transporte, atributos, UTF-8 y URLs byte a byte,
+// y excluye la entrada con directiva DRM. No depende de ningún reproductor externo
+// (ver docs/operatividad/contrato-salida-m3u.md).
+func TestOutputContractFixtureRoundTrip(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("testdata", "contrato-salida.m3u"))
 	if err != nil {
 		t.Fatal(err)
 	}

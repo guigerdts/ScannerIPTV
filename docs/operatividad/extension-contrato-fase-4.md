@@ -79,7 +79,7 @@ topes globales (documentos totales, hosts) detienen el drenaje.
 - C-01…C-12, ADR ratificados, `robots.txt` incondicional, SSRF con pin-DNS, límites,
   journal redactado y publicación atómica.
 - El CLI de validación (`scan`, `xtream`, `version`) y sus contratos.
-- W3U sigue pendiente; no se declara soportado.
+- W3U es formato no soportado con motivo explícito; no se declara soportado y no bloquea el cierre.
 
 ## 4. Evidencia de cumplimiento
 
