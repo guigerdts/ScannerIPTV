@@ -16,8 +16,15 @@ declara soportada, verificada ni cerrada por compilación o suite verde.
   concurrencia, estrés, interleaving, cancelación e idempotencia **no** se presentan como
   equivalentes a TSAN.
 - **Vía:** CI Linux con `CGO_ENABLED=1 go test -race ./... -count=1`
-  (`.github/workflows/race.yml`). El resultado real se registra tras la ejecución del
-  workflow.
+  (`.github/workflows/race.yml`).
+- **Resultado real (2026-12-16):** la primera ejecución
+  ([run 49723293081](https://github.com/guigerdts/ScannerIPTV/actions/runs/49723293081), commit `ba4be27`)
+  falló con dos `WARNING: DATA RACE` en `internal/discovery`: contadores compartidos escritos por handlers
+  de `httptest` y leídos sin sincronización (`TestSlowServerTimeoutRetries`,
+  `TestRunResumeSkipsTerminalTasks`, más los de cuota de GitHub/GitLab). Eran defectos del código de prueba,
+  no del motor. Se sustituyeron por `atomic.Int64` y la ejecución posterior
+  ([run 49724028944](https://github.com/guigerdts/ScannerIPTV/actions/runs/49724028944), commit `44561e9`)
+  terminó en **`success`**. La limitación local subsiste; la medición de carreras existe y está limpia.
 - **Responsable:** CI.
 
 ## Variabilidad de fuentes públicas

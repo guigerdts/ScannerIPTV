@@ -44,7 +44,18 @@ S12. Git: preservar cambios locales; prohibido `reset --hard`, `clean`, `stash` 
 
 L1 (original, verbatim, 2026-12-15): «CIERRE DEFINITIVO DE BLOQUEOS, SANEAMIENTO DE ALCANCE Y CONSOLIDACIÓN DE SCANNERIPTV» — retirar W3U como bloqueo, sustituir el gate manual de derechos por advertencia de responsabilidad, eliminar A16 y referencias a proyectos externos, reconciliar A-D1/A-D7/A-D8/A-D6, añadir CI Linux para `-race`, consolidar documentación con TDD/GGA, publicar en `main` y entregar informe final de 19 secciones.
 
-L5 (2026-12-16): cuarta corrida de GGA → FAILED con dos defectos y cuatro avisos.
+L6 (2026-12-16): commits, push y CI real. Cuatro commits convencionales
+(`aa3c5b5` código, `e44d4bd` A16/alcance, `e52c739` documentación, `ba4be27` CI) y push
+normal a `main` (`c855e75..ba4be27`, local = remoto). El workflow `race` se ejecutó de
+verdad y **falló**: dos `WARNING: DATA RACE` en `internal/discovery`, ambas en código de
+prueba (contadores escritos por handlers de `httptest` — `TestSlowServerTimeoutRetries`
+y los de cuota GitHub/GitLab — leídos sin sincronización). No eran defectos del motor.
+Corregido con `atomic.Int64` en `crawler_test.go`, `run_test.go`, `github_test.go` y
+`gitlab_test.go` (`44561e9`), sin cambiar aserciones; segunda ejecución
+([run 49724028944](https://github.com/guigerdts/ScannerIPTV/actions/runs/49724028944))
+en `success`. El primer run fallido (49723293081) queda registrado, no oculto.
+
+ cuarta corrida de GGA → FAILED con dos defectos y cuatro avisos.
 Corregidos con prueba RED demostrada contra el código defectuoso:
 (1) `app.localGet` abría el archivo y devolvía temprano sin `Close` cuando
 `MaxBytes <= 0`: fuga de un descriptor por llamada. Ahora el tope se valida antes de
