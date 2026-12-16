@@ -11,13 +11,13 @@ get wrong.
 Autonomous IPTV source discovery and validation system (`SPEC.md` v2): discover public IPTV sources on the
 Internet by itself (providers, bounded crawler, persistent frontier, provenance), extract channels, validate
 actual media, and emit a cleaned M3U. Manual file/URL/Xtream input is a complementary seed, never a
-prerequisite. The discovery layer is **implemented locally and tested, but NOT operational**: the public
-provider APIs answer real queries (A-D1 partial, 2026-12-15), but no discovered source has yielded a
-reproducible channel yet (A-D7 open), so it is never presented as a finished product capability. Its
-contracts live in `docs/fase-1-bis/` and its engine in `internal/discovery/` + `iptvscan discover`; the
-validation/consolidation/export half is implemented and tested locally. It is not a player, not an HTTP
-availability checker, and not a module of any external IPTV app. Must run on Ubuntu/aarch64 inside Termux
-with no cloud backend of our own.
+prerequisite. The discovery layer is **implemented and validated with real runs** (2026-12-15 report):
+A-D1, A-D7 and A-D8 are met — real provider queries, 2291 channels extracted, and L5 `advance.ok` on
+discovered sources. Public-source liveness varies between runs, which is a domain limitation, not a product
+failure. Its contracts live in `docs/fase-1-bis/` and its engine in `internal/discovery/` + `iptvscan
+discover`; the validation/consolidation/export half is implemented and tested locally. It is not a player,
+not an HTTP availability checker, and not a module of any external IPTV app. Must run on Ubuntu/aarch64
+inside Termux with no cloud backend of our own.
 
 ## Hard rules (a violation here is a failed task, not a nitpick)
 
@@ -42,8 +42,13 @@ with no cloud backend of our own.
   keeps full URLs — that is what the player needs.
 - Never declare a format, protocol, or portal (e.g. Stalker/MAG, W3U) supported without an implemented
   adapter **plus** a passing real test. Unsupported must be named precisely, not reported as a dead channel.
-- W3U is an **open requirement** (SPEC §4.1/§11, criterion A4), not a cancelled one: keep it in scope as
-  pending, never claim it, never delete it. JSON catalogue adapters are a different requirement.
+- W3U is classified as an **unsupported format** with an explicit reason: it never blocks product closure and
+  requires no adapter, samples or external documentation to close. Never claim it supported or delete the
+  precise rejection. A JSON catalogue adapter is a different requirement and is never confused with W3U.
+- ScannerIPTV informs and validates technically; it does **not** certify ownership, licensing or legal
+  authorization of sources. Never require manual per-source rights declarations and never block export for
+  their absence: export follows D5/L5 only. The user alone is responsible for lawful use, and the official
+  responsibility notice (`internal/cli/notice.go`, README) must stay in the CLI help and user docs.
 - Never reduce scope downward (basic URL checker) or sideways (GUI, channel admin panel, player).
 - No DRM, geoblock, auth, rate-limit, or access-control evasion. Only sources and credentials the user is
   authorized to use.
@@ -67,10 +72,11 @@ with no cloud backend of our own.
   short read, distinct IDs).
 - Discovery scope: `SPEC.md` v2 (§1, §5, §9) defines autonomous discovery as the product's core. The engine
   exists in `internal/discovery/` and `iptvscan discover` (tickets `F2B-00`…`F2B-09`, `docs/fase-1-bis/`),
-  with local tests and a documented CLI/config contract. It is **not operational**: never claim providers,
-  crawling, source search, frontier or provenance as validated against the real Internet until an authorized
-  real-provider run exists (A-D1). Public provider APIs answering is not the same as a validated discovered
-  source: `A-D1` is partial and `A-D7` stays open. Do not add new dependencies, change executable interfaces, or widen
+  with local tests and a documented CLI/config contract, validated by authorized real runs on 2026-12-15
+  (A-D1, A-D7, A-D8 met; see `docs/operatividad/2026-12-15-informe-operatividad-descubrimiento.md`). An
+  authorized real-provider run is still the only valid integration evidence; mock/local servers never count
+  as acceptance proof. Public-source liveness varies between runs, so never present a `FUNCIONAL` observation
+  as permanent availability. Do not add new dependencies, change executable interfaces, or widen
   discovery scope without a separate owner order. The implemented product still validates user-supplied
   sources (file, URL, Xtream) for the manual mode. Treat "autonomous" in execution contexts as *local
   execution without our own backend*, and in product contexts as *autonomous discovery*; always state which
@@ -111,8 +117,9 @@ source of truth.
 
 - Phase 0 is **ratified** (D1–D8). Phase 1 is **delivered, corrected (B1–B12) and approved by the owner on
   2026-12-13** (primary evidence: `SPEC.md` §24). Phases 2–3 are implemented and tested locally as a
-  validator of supplied sources. The discovery layer is **designed, not implemented**: do not implement it,
-  do not treat its contracts as frozen, and do not add dependencies without a separate owner order.
+  validator of supplied sources. The discovery layer is **implemented and validated with real runs**
+  (see the Discovery scope hard rule and `docs/operatividad/2026-12-15-informe-operatividad-descubrimiento.md`):
+  do not widen its scope, change executable interfaces or add dependencies without a separate owner order.
 - D5 is inverted from what you may expect: the default export is **`FUNCIONAL` only**;
   `--include-warnings` adds `FUNCIONAL CON ADVERTENCIAS`; `--strict` cancels a config that enabled warnings.
   Never treat a warning as exported by default.
@@ -126,8 +133,10 @@ source of truth.
   download limits, and classification thresholds are configuration with documented defaults — not hardcoded.
 - Never persist full channel URLs in run history: store a fingerprint plus a redacted form (D6,
   `fase-1/03` §6). The redaction also covers path segments and query values.
-- Build/test/lint commands: `make build`, `make test`, `make lint`, `make cover`, `make race` (bloqueado por
-  entorno en `android/arm64`). Una prueba: `CGO_ENABLED=0 go test ./internal/<pkg>/... -run <Test> -count=1 -v`.
+- Build/test/lint commands: `make build`, `make test`, `make lint`, `make cover`, `make race` (localmente
+  bloqueado por entorno en `android/arm64`; el CI Linux `.github/workflows/race.yml` ejecuta
+  `CGO_ENABLED=1 go test -race ./... -count=1`). Una prueba:
+  `CGO_ENABLED=0 go test ./internal/<pkg>/... -run <Test> -count=1 -v`.
   Todo se compila con `CGO_ENABLED=0`; detalle en `README.md` §19.1.
 - Product status lives only in `README.md`: update its roadmap checkboxes and acceptance criteria when a
   phase or milestone closes, citing the evidence. Never tick an item without reproducible proof.

@@ -34,8 +34,9 @@ Los mocks locales demuestran mecánica, no producto:
 - No prueban que un proveedor real devuelva resultados ni cierran **A-D1**.
 - No prueban que una lista real sea descubrible sin `--input`.
 - No prueban **A-D7** (extracción real) ni **A-D8** (validación multimedia real).
-- No prueban compatibilidad con un reproductor externo (**A16**).
-- No prueban derechos ni condiciones de redistribución (**A-D9**).
+- No sustituyen la verificación sintáctica propia del M3U (la importación en un reproductor externo es
+  opcional y no es criterio).
+- No certifican titularidad, licencias ni autorización legal (**A-D9** es responsabilidad del usuario).
 - No prueban legalidad ni disponibilidad de una fuente.
 - No cierran **A-D6** (exportación de un canal descubierto y validado de verdad).
 

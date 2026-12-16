@@ -89,7 +89,8 @@ propietario del 2026-12-15.** Hasta esa orden no existían `F2B-09` ni posterior
 - **Entradas**: `[]byte`, content-type, URL base.
 - **Salidas**: `ExtractionResult`.
 - **Errores**: §6 de `04`.
-- **Invariantes**: W3U → `unsupported_format` (0 canales, A4 abierto); URL byte a byte.
+- **Invariantes**: W3U → `unsupported_format` (0 canales); URL byte a byte. (Actualización 2026-12-16: W3U
+  es formato no soportado con motivo explícito, sin bloqueo de cierre.)
 - **Pruebas**: T-EXT-01…12.
 - **Dependencias**: F2B-00; añadir `x/net` (`html`,`charset`,`idna`) y `x/text` a `go.mod` (ticket de
   dependencia aparte, ratificado).
@@ -180,8 +181,9 @@ propietario del 2026-12-15.** Hasta esa orden no existían `F2B-09` ni posterior
 - **Riesgos**: confundir HTTP 200 con L5; tope first-come; cuota de proveedor.
 - **Finalización**: suite verde y corridas reales con L5. Evidencia:
   `docs/operatividad/2026-12-15-informe-operatividad-descubrimiento.md`. **A-D1, A-D7 y
-  A-D8 cumplidos con evidencia real (2026-12-15)**; A-D9 (derechos) y A16 (reproductor)
-  siguen abiertos y son independientes.
+  A-D8 cumplidos con evidencia real (2026-12-15)**. Actualización 2026-12-16: A-D9 se adaptó a la política de
+  responsabilidad del usuario (sin gate de derechos) y A16 se retiró como criterio; el contrato de salida M3U
+  es propio y su verificación es sintáctica.
 
 ## 4. Tickets de dependencia (requieren ratificación del propietario)
 | Ticket | Acción | Justificación |

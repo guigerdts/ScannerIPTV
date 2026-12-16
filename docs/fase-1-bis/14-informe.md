@@ -54,8 +54,9 @@ Ninguna recomendación se convierte en «aprobada por el propietario».
 
 - **Ningún benchmark de crawler** se afirma. Los valores de `03` §3 son propuestas; lo único medido son 8
   núcleos, ~240 ms/30 MB por ffprobe y 1,85× a 8× (`F0A/04:60-63`).
-- **W3U** se reconoce como formato detectado y no soportado; `unsupported_format` es estado de C; A4 sigue
-  abierto; no se declara extracción.
+- **W3U** se reconoce como formato detectado y no soportado; `unsupported_format` es estado de C; no se
+  declara extracción. (Actualización 2026-12-16: W3U es formato no soportado con motivo explícito, sin
+  bloqueo de cierre.)
 - **Hallazgo ≠ validación**: ningún canal se declara funcional por descubierto; `functional` exige L5 (I-D8,
   I-D9).
 - **Mocks ≠ aceptación**: las pruebas documentadas prueban mecánica; el Nivel 5 exige fuentes reales de F4

@@ -4,6 +4,11 @@
 **Alcance:** intervención documental. Cero cambios de código, cero dependencias, cero operaciones Git.
 **Estado:** `SPEC.md` v2 vigente; descubrimiento autónomo `[DISEÑADO / NO IMPLEMENTADO]`.
 
+
+> **Nota de vigencia (2026-12-16).** Documento histórico de Fase 0. W3U es hoy un formato no soportado
+> con motivo explícito (no bloquea el cierre) y A16 (compatibilidad con un reproductor externo) se retiró
+> como criterio: la compatibilidad se verifica con pruebas propias, nunca dependiendo de un reproductor.
+> Estado vigente: `README.md` y `docs/operatividad/2026-12-15-matriz-maestra-cierre.md`.
 ---
 
 ## 1. Resumen ejecutivo

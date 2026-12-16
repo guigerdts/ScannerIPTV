@@ -28,10 +28,9 @@ unidades de trabajo locales con TDD.
   Estados: `authorized`, `license_declared`, `permission_unknown`, `restricted`,
   `prohibited`, `not_applicable`. La política de exportación distingue capacidad
   técnica de permiso de redistribución.
-- **S6.** A16: preservar la separación ScannerIPTV ≠ reproductor; contrato de salida M3U
-  con fixtures de compatibilidad (`#EXTVLCOPT`, `#EXTHTTP`, `#EXTGRP`, UTF-8, sin
-  `#KODIPROP`); la prueba de interoperabilidad con CoperNicoTV se documenta como
-  pendiente externa si no puede ejecutarse, sin inventar resultado.
+- **S6.** Contrato de salida M3U propio: preservar la separación ScannerIPTV ≠
+  reproductor; fixtures de compatibilidad sintáctica (`#EXTVLCOPT`, `#EXTHTTP`,
+  `#EXTGRP`, UTF-8, sin `#KODIPROP`), sin dependencia de un reproductor externo concreto.
 - **S7.** W3U: sin especificación verificable no se implementa ni se marca soportado;
   limitación exacta documentada y `unsupported_format` identificado con precisión.
 - **S8.** `-race` no ejecutable en este entorno (android/arm64 nativo; cross linux/arm64

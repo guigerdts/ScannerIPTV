@@ -1,5 +1,9 @@
 # Auditoría adversarial del producto — 2026-12-14
 
+> **Nota de vigencia (2026-12-16).** Se conserva como auditoría histórica. W3U es hoy un formato no
+> soportado con motivo explícito (no bloquea el cierre) y A16 se retiró como criterio. Cierre vigente:
+> `README.md` y `docs/operatividad/2026-12-15-matriz-maestra-cierre.md`.
+
 Documento de **auditoría y análisis**, no normativo. No modifica `SPEC.md`, no modifica código y no
 declara ninguna capacidad no demostrada. Toda afirmación se apoya en una cita de archivo:línea, en una
 prueba reproducible o en una ausencia verificada explícitamente.

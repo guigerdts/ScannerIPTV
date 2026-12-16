@@ -112,9 +112,9 @@ política:
 | Transporte, SSRF, redirecciones, límites | `[IMPLEMENTADO]` | `internal/transport`, `internal/urlutil` |
 | Clasificación 9 estados + D5 | `[IMPLEMENTADO]` | `internal/classify` |
 | Dedupe de canales, publicación atómica, journal redactado | `[IMPLEMENTADO]` | `internal/app`, `internal/atomicfile`, `internal/journal` |
-| W3U | `[BLOQUEADO]` | `internal/adapters/w3u` declara `pending`; A4 abierto |
+| W3U | `[NO SOPORTADO]` | formato no soportado con motivo explícito; no bloquea el cierre |
 | Validación externa con fuentes reales | `[BLOQUEADO]` | sin fuente autorizada (A5/A17) |
-| Compatibilidad con reproductor externo | `[BLOQUEADO]` | sin reproductor independiente real (A16) |
+| Compatibilidad con reproductor externo | `[OPCIONAL]` | verificación sintáctica propia; importar en un tercero es opcional |
 | Descubrimiento autónomo | `[DISEÑADO / NO IMPLEMENTADO]` | este documento y `SPEC.md` §9 |
 | Proveedores, crawler, frontier, procedencia, parser HTML | `[DISEÑADO / NO IMPLEMENTADO]` | `03`–`08`, `10` |
 
@@ -138,8 +138,8 @@ política:
 - **Legalidad:** disponibilidad pública ≠ autorización de redistribución; el operador es responsable del uso.
 - **Verificación:** ffprobe cuesta ~240 ms y ~30 MB por invocación; validar millones de candidatos no es
   viable. El embudo debe filtrar antes de L4.
-- **W3U, validación externa y reproductor:** W3U bloqueado por falta de especificación/muestras; A5/A17 por
-  falta de fuente autorizada; A16 por falta de reproductor independiente. Son dependencias distintas.
+- **W3U y validación externa:** W3U es un formato no soportado con motivo explícito (no bloquea); A5/A17
+  dependen de una fuente autorizada. La compatibilidad con un reproductor externo no es un criterio.
 - **Implementación:** la capa de descubrimiento no existe todavía.
 
 ## 8. Métricas de éxito

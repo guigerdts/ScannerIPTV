@@ -98,7 +98,7 @@ Clasificación permitida: **CONSERVAR**, **CONSERVAR CON AJUSTES**, **REVISAR EN
 
 ## D8 — W3U no soportado sin evidencia verificable
 
-- **Estado actual:** `internal/adapters/w3u` declara `pending` con pruebas; A4 abierto.
+- **Estado actual (2026-12-16):** W3U es formato no soportado con motivo explícito; no bloquea el cierre.
 - **Compatibilidad:** el descubrimiento puede **reconocer y registrar** una referencia W3U como fuente
   candidata con `unsupported_format`; sigue sin extraerla ni soportarla.
 - **Ventajas:** no se implementa por conjetura; el hallazgo no se pierde ni se disfraza de error de red.

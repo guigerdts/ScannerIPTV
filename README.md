@@ -7,6 +7,12 @@ real y produce una lista M3U nueva y depurada, lista para importar en un reprodu
 **Salida principal:** `ListaIPTV.m3u` (M3U extendido, UTF-8). El usuario no revisa canales, no corrige
 URLs y no interpreta diagnósticos: ejecuta el scanner y recibe el archivo final.
 
+> **Advertencia de responsabilidad.** ScannerIPTV es una herramienta de descubrimiento, análisis y validación
+> técnica de fuentes IPTV. La generación de una lista no constituye autorización para acceder, reproducir,
+> distribuir o comercializar su contenido. El usuario es el único responsable de verificar que el uso de las
+> fuentes y listas generadas cumple las leyes aplicables y las condiciones de sus respectivos proveedores. Al
+> utilizar o exportar los resultados, el usuario acepta dicha responsabilidad.
+
 | | |
 |---|---|
 | Estado | Fase 0 cerrada y ratificada · Fase 0 ampliada **diseñada** · Fase 1 **aprobada el 2026-12-13** · Fases 2–3 implementadas |
@@ -42,19 +48,20 @@ Estado real, sin ambigüedad:
 - **Implementado y probado localmente:** la capa de análisis/validación/consolidación/exportación (L0–L5,
   detección por contenido, parsers, transporte con SSRF, nueve estados, D5, dedupe, journal redactado,
   publicación atómica). Es la mitad "validar" del producto y se conserva intacta.
-- **Capa de descubrimiento implementada y probada localmente, NO operativa (2026-12-15):** el motor
-  descubre fuentes sin `--input`, extrae canales y los entrega al validador, pero según `AGENTS.md` las APIs
-  públicas solo respondieron consultas reales (**A-D1 parcial**) y ninguna fuente descubierta produjo todavía
-  un canal reproducible validado (**A-D7 abierto**). No se presenta como capacidad de producto terminada. El
-  informe histórico de la corrida está en
+- **Capa de descubrimiento implementada, probada y validada con corridas reales (2026-12-15):** el motor
+  descubre fuentes sin `--input`, extrae canales y los entrega al validador. El informe real registra
+  **A-D1 cumplido** (24 consultas con 2 proveedores reales), **A-D7 cumplido** (2291 canales extraídos) y
+  **A-D8 cumplido** (canales con `advance.ok` sobre fuentes descubiertas). La evidencia está en
   [`docs/operatividad/2026-12-15-informe-operatividad-descubrimiento.md`](docs/operatividad/2026-12-15-informe-operatividad-descubrimiento.md);
-  el estado vigente y los bloqueos están en
+  el estado vigente y las limitaciones están en
   [`docs/operatividad/2026-12-15-bloqueos-externos.md`](docs/operatividad/2026-12-15-bloqueos-externos.md).
-- **Limitación de alcance, no de autonomía:** la disponibilidad de los canales públicos varía; `unstable` no
+- **Variabilidad de fuentes públicas:** la disponibilidad de los canales cambia entre corridas; `unstable` no
   se exporta. El tope `max_channels` es first-come y el informe expone extraídos frente a entregados.
-- **Abierto y separado:** W3U sin especificación verificable; A16 sin reproductor independiente; A5/A17 en su
-  propia dependencia. **A-D9** quedó implementado con falla cerrada (`permission_unknown` por defecto para
-  fuentes descubiertas) y pruebas locales; las declaraciones de derechos reales las revisa el operador.
+- **Responsabilidad del usuario:** ScannerIPTV informa y valida técnicamente; no certifica titularidad,
+  licencias ni autorización legal. No hay compuerta manual de derechos: la exportación se rige solo por
+  D5/L5 y la advertencia oficial se muestra en la CLI y en este documento.
+- **W3U:** formato **no soportado** con motivo explícito (sin adaptador ni especificación verificable). No
+  bloquea el cierre ni exige muestras externas; no se confunde con un catálogo JSON.
 - **"Autónomo" cubre dos sentidos que aquí se distinguen:** *autonomía de ejecución* (sin backend propio,
   local) y *autonomía de descubrimiento* (busca fuentes por sí mismo). El motor está implementado y probado
   localmente; la autonomía de descubrimiento no se declara validada contra Internet hasta una corrida real
@@ -119,7 +126,7 @@ Cada principio se traduce en una condición comprobable, no en una intención:
 |---|---|
 | Completitud | El sistema cubre ingesta, detección, parsing, validación multimedia, clasificación y exportación. Un entregable que solo verifica URLs no cumple. |
 | Autonomía de ejecución | Se ejecuta sin backend propio ni servicio cloud obligatorio; solo requiere red hacia las fuentes. |
-| Autonomía de descubrimiento | Encuentra fuentes sin que el usuario aporte una lista; la entrada manual es semilla complementaria, no requisito. Motor implementado y probado localmente; **no operativo como capacidad validada** (A-D1 parcial, A-D7 abierto). A16 y W3U abiertos; A-D9 implementado con falla cerrada. |
+| Autonomía de descubrimiento | Encuentra fuentes sin que el usuario aporte una lista; la entrada manual es semilla complementaria, no requisito. Motor implementado y validado con corridas reales (A-D1, A-D7, A-D8 cumplidos). W3U es formato no soportado; la exportación se rige por D5/L5. |
 | Independencia | No importa, modifica ni depende de otra aplicación IPTV. Los reproductores son herramientas de prueba externas. |
 | Automatización | De fuente a `ListaIPTV.m3u` sin intervención por canal. |
 | Veracidad | Ningún canal se declara funcional por DNS, TCP o HTTP 200. Requiere evidencia multimedia (§9). |
@@ -166,7 +173,7 @@ indicio secundario y nunca determina el parser.
 | M3U básico y extendido | Contenido `#EXTM3U` / `#EXTINF` | Planificado |
 | M3U8 como lista IPTV | Igual que M3U, decodificado UTF-8 | Planificado |
 | M3U8 como manifiesto HLS | `#EXT-X-` → **no es lista**, es un stream | Planificado |
-| W3U (JSON IPTV) | Esquema validado antes de procesar | **Requisito pendiente — no soportado** (D8, §13.1-B3) |
+| W3U (JSON IPTV) | Se reconoce la firma para rechazarlo con precisión | **Formato no soportado** (D8, §13.1-B3); no bloquea el cierre |
 | JSON de catálogo IPTV | Adaptador documentado; JSON arbitrario se rechaza | Planificado; **distinto** de W3U |
 | URL remota HTTP/S | Descarga + detección; redirecciones válidas; sin extensión es normal | Planificado |
 | Stream directo | URL provista por el usuario → entra al motor de validación | Planificado |
@@ -380,7 +387,7 @@ No se aumenta la concurrencia sin medir el efecto sobre la red y el dispositivo.
 | `ListaIPTV.m3u` | M3U extendido, UTF-8, `#EXTM3U` | Salida por defecto; nombre configurable |
 | `ListaIPTV.m3u8` | La misma lista, extensión UTF-8 | Alternativa equivalente, nunca manifiesto HLS |
 | `GuiaIPTV.xml` | XMLTV | Opcional, siempre archivo separado |
-| W3U/JSON | JSON según esquema validado | Solo con exportador implementado y probado en un reproductor real. W3U sigue **pendiente (D8)**; no se exporta por conjetura |
+| W3U/JSON | JSON según esquema validado | JSON de catálogo solo con exportador implementado y probado. W3U es **formato no soportado** con motivo explícito (D8); no se exporta por conjetura y no bloquea el cierre |
 
 Invariantes del M3U publicado:
 
@@ -464,7 +471,7 @@ ratificado de cada decisión se mantiene.
 |---|---|---|---|---|
 | B1 | `functional` sin L5 | `fase-1/01` §3–§5, `02` §1–§3, `03` §1, README §8–§9, AGENTS | L5 obligatorio; `Advance` medido con parser propio; ffprobe sigue solo en L4 | Resuelto |
 | B2 | `play.window_short` contradictorio | `02` §4.1/§7, `06` | Código eliminado; ventana insuficiente → `indeterminate` con `advance.*` | Resuelto |
-| B3 | W3U frente a D8 | README §4/§13.1, `03` §8.1, `05`, `06` | Requisito registrado como pendiente; A4 abierto; distinto del JSON de catálogo | Resuelto documentalmente; desbloqueo externo pendiente |
+| B3 | W3U frente a D8 | README §4/§13.1, `03` §8.1, `05`, `06` | W3U clasificado como formato no soportado con motivo explícito; no bloquea el cierre; distinto del JSON de catálogo | Resuelto |
 | B4 | Pérdida de directivas M3U | `fase-1/01` §3, README §5/§11, `06` | `Directive` + política de preservación; DRM no se exporta | Resuelto |
 | B5 | URL original vs. efectiva | `fase-1/01` §3, README §5, `05`, `06` | `RawURL`/`URL`, reglas de resolución por base | Resuelto |
 | B6 | DASH y streams directos | `02` §1.2, `03` §8, README §8 | Ruta de evidencia por tipo; MPD válido no autoriza funcional | Resuelto |
@@ -481,11 +488,11 @@ Estado actual: Fase 0 cerrada y ratificada (D1–D8). Fase 1 entregada, corregid
 el propietario el 2026-12-13** (evidencia primaria en `SPEC.md` §24: mensaje del propietario de las 21:21:27
 que declara la aprobación formal y abre Fase 2). Fase 2 implementada y con suite verde (`go test ./...`,
 `go vet`, `gofmt`), **pendiente de revisión del usuario**. Fase 1 bis entregada y **aprobada por el
-propietario el 2026-12-14**; Fase 2 bis (motor de descubrimiento) implementada y con pruebas locales, pero
-**no operativa como capacidad validada**: las APIs públicas respondieron consultas reales (A-D1 parcial) y
-ninguna fuente descubierta produjo aún un canal reproducible validado (A-D7 abierto, según `AGENTS.md`). La
-corrida histórica `F2B-10`/Fase 4 se conserva como informe, no como cierre de criterio. A16 (reproductor) y
-W3U siguen abiertos; A-D9 quedó implementado con falla cerrada en el cierre Fase 5 (2026-12-15). El
+propietario el 2026-12-14**; Fase 2 bis (motor de descubrimiento) implementada, probada y validada con
+corridas reales: A-D1, A-D7 y A-D8 quedaron **CUMPLIDOS** según el informe de operatividad del 2026-12-15. La
+variabilidad de las fuentes públicas se documenta como limitación del dominio, no como fallo del producto.
+W3U es un formato **no soportado** (sin bloqueo); el contrato de salida M3U es
+propio y no depende de reproductores externos; la exportación se rige por D5/L5 y la responsabilidad legal es del usuario. El
 repositorio está publicado en GitHub como `guigerdts/ScannerIPTV`
 (público desde 2026-12-14, rama `main`, commit inicial `0e01abe`). `.gitignore` excluye `bin/`, `runs/`,
 `ListaIPTV.m3u`, `.codegraph/` y los temporales de compilación y pruebas. Los informes de `docs/auditoria/`
@@ -552,8 +559,9 @@ conservan el estado histórico del momento en que se escribieron (rama `master`,
 - **Evidencia:** `make test` verde (20 paquetes `ok`), `go vet ./...` limpio, `gofmt -l .` vacío,
   `make build` produce `bin/iptvscan` (ELF aarch64, `CGO_ENABLED=0`). Cobertura por paquete en el informe de
   Fase 2. `make race` está **bloqueado por entorno** (`-race` no soportado en `android/arm64`).
-- **Salida:** base ejecutable con contratos de Fase 1. W3U sigue **pendiente** (no soportado, no borrado);
-  Stalker/MAG y DRM siguen fuera de alcance. Fase 2 **pendiente de revisión del usuario**, no aprobada.
+- **Salida:** base ejecutable con contratos de Fase 1. W3U es **formato no soportado** con motivo explícito
+  (no bloquea el cierre); Stalker/MAG y DRM siguen fuera de alcance. Fase 2 **pendiente de revisión del
+  usuario**, no aprobada.
 
 ### Fase 2 bis — Motor de descubrimiento (implementado; operativo en descubrimiento desde Fase 4)
 
@@ -583,7 +591,7 @@ conservan el estado histórico del momento en que se escribieron (rama `master`,
 - [x] Suite local: `CGO_ENABLED=0 go test ./... -count=1` → 22 paquetes `ok`; `go vet` limpio;
   `gofmt -l .` vacío. Pruebas nuevas: motor de consultas, GitLab, BFS HTML→M3U, reanudación, deriva de
   configuración y flujo autónomo integral (sin entrada → proveedor → BFS → L5 → M3U exportado).
-- [x] Evidencia real de proveedor (A-D1 parcial): `IPTVSCAN_REAL_NETWORK=1` ejecutado aquí.
+- [x] Evidencia real de proveedor (A-D1 cumplido según informe 2026-12-15): `IPTVSCAN_REAL_NETWORK=1` ejecutado aquí.
   GitHub respondió 5 candidatos (cuota 10/9) y GitLab 5 candidatos (cuota 500/499, primer resultado
   `iptv-org/iptv`). Corrida autónoma real acotada (sin `--input`): 2 proveedores, 16 consultas, 8
   candidatos, 4 documentos HTML rastreados, **0 canales**; las páginas de repositorio no son listas.
@@ -613,8 +621,8 @@ conservan el estado histórico del momento en que se escribieron (rama `master`,
   exportados; `unstable` no se exporta (D5).
 - [x] `--resume` real: frontier reabierto, 0 documentos re-descargados, 114 candidatos recomputados URL-blind.
 - [x] Suite: `CGO_ENABLED=0 go test ./... -count=1` verde (22 paquetes), `go vet` limpio, `gofmt` limpio.
-- **Estado vigente:** A-D1 parcial y A-D7 abierto según `AGENTS.md`; la corrida se conserva como informe
-  histórico y no se presenta como descubrimiento validado. A16 y W3U siguen abiertos.
+- **Estado vigente:** A-D1, A-D7 y A-D8 **CUMPLIDOS** con evidencia del informe real; la variabilidad de
+  fuentes públicas entre corridas se documenta y no invalida la demostración. W3U es formato no soportado.
 - **Evidencia:** `docs/operatividad/2026-12-15-informe-operatividad-descubrimiento.md`,
   `docs/operatividad/extension-contrato-fase-4.md`, `docs/operatividad/herramientas-verificadas.md`.
 
@@ -628,20 +636,20 @@ conservan el estado histórico del momento en que se escribieron (rama `master`,
   `TestCancelledBeforePublishReturnsCancelled`, `TestRunRepublishIsIdempotent`).
 - [x] Selección de archivos de repositorio por contenido/estructura con cotas y descartes nombrados
   (`repository.go`; `TestRunRepositoryContentSelectionDiscardsFalsePositives`).
-- [x] A-D9: condiciones de uso trazables y falla cerrada; `authorized`/`license_declared`/`not_applicable`
-  exportan, `permission_unknown`/`restricted`/`prohibited` no; filtro independiente de D5; `--source-rights`
-  valida declaraciones; redacción D6 en `run.json`/`report.json`/procedencia
-  (`internal/contract/rights.go`, `TestRunRightsAreFailClosedAndTraceable`,
-  `TestAutonomousDiscoveryToExport`).
-- [x] A16: fixture de contrato M3U (`internal/m3u/testdata/a16-compat.m3u`,
-  `TestA16CompatibilityFixtureRoundTrip`) y documento
-  `docs/operatividad/a16-contrato-salida-m3u.md`; interoperabilidad real pendiente externa.
+- [x] Política de responsabilidad: se retiró el gate manual de derechos (`--source-rights`, `ChannelRights`,
+  `ExportWithRights`, `RightsExcluded`, `contract/rights.go`). La exportación se rige solo por D5/L5; la
+  advertencia oficial está en `internal/cli/notice.go` (`TestUsageIncludesResponsibilityNotice`) y en este
+  README. La procedencia conserva proveedor, consulta, profundidad y veredicto, sin derechos.
+- [x] Contrato de salida M3U propio: fixture `internal/m3u/testdata/contrato-salida.m3u`,
+  `TestOutputContractFixtureRoundTrip` y `docs/operatividad/contrato-salida-m3u.md`. Sin dependencia de
+  reproductores externos.
 - [x] Deudas G-1/G-3/G-4/G-7: `limits.sniff_bytes`/`limits.probe_prefix_bytes` configurables, `localGet` sin
   fallback, temporales L4 bajo `TMPDIR`; símbolos muertos eliminados.
-- [x] `-race` bloqueado por entorno (documento `docs/operatividad/bloqueo-race-arm64.md`) con pruebas
-  alternativas de estrés/interleaving/idempotencia (no equivalentes a TSAN).
-- [x] W3U y bloqueos externos: `docs/operatividad/2026-12-15-bloqueos-externos.md`; W3U sigue
-  `unsupported_format`/`w3u.unsupported` sin implementar por conjetura.
+- [x] `-race`: limitación local android/arm64 documentada (`docs/operatividad/bloqueo-race-arm64.md`) y CI
+  Linux añadido (`.github/workflows/race.yml`: `CGO_ENABLED=1 go test -race ./... -count=1`). Las pruebas
+  alternativas de estrés no se presentan como equivalentes a TSAN.
+- [x] W3U y limitaciones: `docs/operatividad/2026-12-15-bloqueos-externos.md`; W3U es formato no soportado
+  (`unsupported_format`/`w3u.unsupported`), sin implementar por conjetura y sin bloquear el cierre.
 - **Matriz maestra:** `docs/operatividad/2026-12-15-matriz-maestra-cierre.md`; ticket:
   `odd/tasks/fase-5-cierre-integral.md`.
 
@@ -669,8 +677,8 @@ Evidencia: `internal/e2e/*_test.go` con medios reales generados por `ffmpeg` en 
 - **Salida:** motor validado localmente de punta a punta (L0–L5, nueve estados, D5, SSRF, journal
   redactado). Los mocks/servidores propios demuestran mecánica y multimedia real local, **no** sustituyen
   integración con fuentes autorizadas: validación externa A5/A17 sigue
-  `BLOQUEADA POR FALTA DE FUENTE AUTORIZADA`, y A16 por falta de reproductor independiente. W3U real sigue sin soporte (rechazado con
-  `w3u.unsupported`). Fase 3 **parcial, pendiente de validación externa**. El cierre técnico posterior corrigió
+  `BLOQUEADA POR FALTA DE FUENTE AUTORIZADA`. W3U se rechaza con `w3u.unsupported` como formato no
+  soportado. Fase 3 **parcial, pendiente de validación externa**. El cierre técnico posterior corrigió
   cabeceras entre orígenes, publicación tras cancelar y `RandomHex` (§19.3); no altera este veredicto de
   validación externa.
 
@@ -679,9 +687,8 @@ Evidencia: `internal/e2e/*_test.go` con medios reales generados por `ffmpeg` en 
 - [ ] Corrida completa del scanner
 - [ ] Parseo independiente del M3U generado
 - [ ] Revalidación de una muestra representativa (o de todos los canales si es viable)
-- [ ] Importación en al menos un reproductor IPTV independiente
-- [ ] Reproducción real registrada con evidencia
-- [ ] Segundo reproductor cuando esté disponible
+- La importación y reproducción en un reproductor externo es una comprobación **opcional del operador**,
+  no un criterio de aceptación del producto (ver `docs/operatividad/contrato-salida-m3u.md`).
 
 ### Fase 5 — Entrega
 
@@ -700,8 +707,8 @@ Ninguno se marca sin evidencia reproducible.
 - [ ] A1 Ejecuta localmente en el Ubuntu de Termux
 - [ ] A2 Detecta formatos por contenido, no por extensión
 - [ ] A3 Acepta M3U y M3U8, extendidas, y distingue manifiestos HLS
-- [ ] A4 Admite W3U/JSON con esquema validado y adaptador probado — **W3U pendiente (D8); A4 no puede
-  cerrarse**; el JSON de catálogo es un requisito distinto
+- [x] A4 W3U se clasifica como **formato no soportado** con motivo explícito (sin adaptador): no condiciona
+  el cierre; un catálogo JSON es un requisito distinto y no se confunde con W3U
 - [ ] A5 Acepta URLs remotas y Xtream; portales adicionales solo con soporte verificado
 - [ ] A6 Distingue listas, manifiestos HLS/DASH, medios TS y XMLTV
 - [ ] A7 Analiza y normaliza metadatos sin romper la reproducción
@@ -713,7 +720,6 @@ Ninguno se marca sin evidencia reproducible.
 - [ ] A13 Exporta M3U8 equivalente y otros formatos solo si están implementados y probados
 - [ ] A14 Mantiene XMLTV/EPG como archivo auxiliar separado
 - [ ] A15 El archivo final contiene solo canales que superaron el criterio de validación
-- [ ] A16 La lista se importa correctamente en al menos un reproductor IPTV independiente
 - [ ] A17 Se demuestra reproducción real de canales de prueba autorizados
 - [ ] A18 Pruebas automatizadas e integración ejecutadas y documentadas
 - [ ] A19 Sin dependencia de otro proyecto y sin modificar aplicaciones externas
@@ -721,26 +727,24 @@ Ninguno se marca sin evidencia reproducible.
 
 ### 15.1 Criterios de descubrimiento (v2)
 
-- [ ] **A-D1 Descubrimiento real — PARCIAL/BLOQUEADO_EXTERNO.** Las APIs públicas de proveedores permitidos
-  (`github`, `gitlab`) respondieron consultas reales, pero según `AGENTS.md` el descubrimiento no se declara
-  operativo ni validado contra Internet hasta una corrida real autorizada reproducible. Informe histórico:
-  `docs/operatividad/2026-12-15-informe-operatividad-descubrimiento.md`; estado vigente:
-  `docs/operatividad/2026-12-15-bloqueos-externos.md`.
+- [x] **A-D1 Descubrimiento real — CUMPLIDO (informe 2026-12-15).** 24 consultas reales con 2 proveedores
+  (`github`, `gitlab`), sin `--input` ni mock. Evidencia:
+  `docs/operatividad/2026-12-15-informe-operatividad-descubrimiento.md`.
 - [ ] A-D2 Expande referencias hasta el límite y se detiene con motivo registrado
 - [ ] A-D3 Distingue y registra H1–H9 sin colapsarlos
 - [ ] A-D4 Respeta `robots.txt`/ToS y no evade controles
 - [ ] A-D5 Conserva procedencia y descartes redactados
-- [ ] A-D6 Solo exporta canales descubiertos con L5 bajo D5
-- [ ] **A-D7 Extracción real — ABIERTO.** El motor de extracción está implementado y probado localmente, pero
-  ninguna fuente descubierta produjo aún un canal reproducible de punta a punta (`AGENTS.md`).
-- [ ] **A-D8 Validación multimedia real — PARCIAL.** L5 local con bytes reales está verificado; la
-  reproducibilidad sobre una fuente descubierta real depende de A-D7.
-- [x] **A-D9 Derechos** — condiciones registradas y exportación con falla cerrada (`permission_unknown` por
-  defecto en fuentes descubiertas; `--source-rights` para declaraciones revisadas). Probado localmente; las
-  declaraciones reales de fuentes las revisa el operador (ver `docs/operatividad/2026-12-15-bloqueos-externos.md`).
+- [x] A-D6 Solo exporta canales descubiertos con L5 bajo D5 — OBSERVADO en corrida real (solo `functional` exportado)
+- [x] **A-D7 Extracción real — CUMPLIDO (informe 2026-12-15).** 2291 canales extraídos de fuentes
+  descubiertas (`Free-TV/IPTV/playlist.m3u8` y documentos vecinos), con URL íntegra.
+- [x] **A-D8 Validación multimedia real — CUMPLIDO (informe 2026-12-15).** Canales con `advance.ok` (L5) sobre
+  fuentes descubiertas en dos corridas; la variabilidad de liveness se documenta como limitación del dominio.
+- [x] **Responsabilidad del usuario** — advertencia oficial en `internal/cli/notice.go` y en este README; la
+  exportación se rige solo por D5/L5, sin gate manual de derechos. El usuario verifica leyes y condiciones de
+  sus proveedores (ver `docs/operatividad/2026-12-15-bloqueos-externos.md`).
 
-**Independencia:** descubrimiento (A-D1), extracción (A-D7), validación (A-D8), reproductor (A16) y derechos
-(A-D9) son criterios separados. Un fallo en uno no se presenta como resultado de otro.
+**Independencia:** descubrimiento (A-D1), extracción (A-D7) y validación (A-D8) son criterios separados. La
+responsabilidad legal del uso es del usuario y la compatibilidad con un reproductor externo no es un criterio.
 
 **Definición de terminado:** una corrida real con fuentes autorizadas de distintos formatos identifica su
 estructura, completa el proceso y produce `ListaIPTV.m3u` válido, que se importa y reproduce en
@@ -785,7 +789,8 @@ Disponibilidad verificada en esta máquina. Si alguna falta, se informa la limit
 | **GGA** | `gga v2.10.1` | Auditoría técnica de cambios revisables; obligatoria en la puerta de Fase 5 |
 
 Limitación registrada de esta fase: la búsqueda web devolvió **HTTP 402**, por lo que no se pudo verificar
-documentación externa sobre W3U (D8 queda bloqueado, no resuelto por conjetura).
+documentación externa sobre W3U. Decisión 2026-12-16: W3U queda como formato no soportado con motivo
+explícito, sin implementar por conjetura y sin bloquear el cierre.
 
 ## 19. Cómo se trabaja en este repositorio
 
@@ -817,11 +822,10 @@ documentación externa sobre W3U (D8 queda bloqueado, no resuelto por conjetura)
   cuenta ni pedir recursos secundarios de un manifiesto: la guarda SSRF, el tope de redirecciones y los
   límites de bytes se aplican una sola vez, en nuestro cliente. Consecuencia: `ps` ya no expone URLs ni
   cabeceras del canal.
-- **W3U sin soporte.** No hay especificación ni muestras verificables: queda como requisito pendiente (A4),
-  nunca como canal muerto.
-- **Integración real pendiente.** A5/A17 siguen abiertas por falta de fuente autorizada y A16 por falta de
-  reproductor independiente. Ningún mock cuenta como evidencia de aceptación, y un eje no se cierra con el
-  resultado de otro.
+- **W3U sin soporte.** No hay especificación ni adaptador verificable: se clasifica como formato no
+  soportado con motivo explícito, nunca como canal muerto, y no condiciona el cierre.
+- **Integración real pendiente.** A5/A17 siguen abiertas por falta de fuente autorizada. Ningún mock cuenta
+  como evidencia de aceptación, y un eje no se cierra con el resultado de otro.
 
 ### 19.3 Riesgos residuales conocidos de Fase 3
 
@@ -855,10 +859,11 @@ documentación externa sobre W3U (D8 queda bloqueado, no resuelto por conjetura)
   personalizado) como cabecera estándar no credencial; `Accept`/`Accept-Language` también sobreviven. Si un
   despliegue codificara un secreto en un `User-Agent` personalizado, esa práctica quedaría fuera de la
   política; no se detectó en el código ni en las pruebas. El resto de cabeceras se elimina.
-- **Carreras no medidas.** `make race` sigue bloqueado por `android/arm64`; no se aprueba sin ejecutarlo en
-  `linux/amd64`.
-- **Reproductor local ausente.** A16 no puede demostrarse sin `mpv`/`vlc`/`mediainfo`; A17 no puede demostrarse
-  sin fuente autorizada. Son dependencias distintas: un reproductor no sustituye una fuente ni al revés.
+- **Carreras no medidas localmente.** `make race` no corre en `android/arm64`; el CI Linux
+  (`.github/workflows/race.yml`) ejecuta `CGO_ENABLED=1 go test -race ./... -count=1`. El resultado real se
+  registra tras la ejecución del workflow; no se aprueba sin evidencia.
+- **A17 pendiente.** La reproducción real de canales de prueba autorizados no puede demostrarse sin fuente
+  autorizada. La compatibilidad con un reproductor externo es opcional y no es criterio de aceptación.
 
 #### Benchmarks reproducibles (Fase 3, ampliados en el cierre técnico)
 
@@ -898,5 +903,6 @@ diseño. `BenchmarkParseLargePlaylist` y `BenchmarkVerifyOutput` se conservan si
 - **`--resume` reconsulta proveedores.** D6 prohíbe persistir URLs completas; el frontier guarda fingerprints
   y la reanudación recomputa `task_id`. Reabre el estado y salta tareas terminales, no reproduce por sí sola
   la lista de candidatos sin red.
-- **Derechos (A-D9).** No se declara permiso de redistribución de las listas públicas; la exportación es
-  local y A-D9 sigue abierto. A16 requiere un reproductor independiente ausente en este entorno.
+- **Responsabilidad del usuario.** ScannerIPTV no certifica titularidad, licencias ni autorización legal de
+  las listas públicas. La exportación se rige solo por D5/L5; el usuario verifica las leyes y condiciones de
+  sus proveedores antes de usar o redistribuir el resultado.

@@ -94,7 +94,8 @@ El extractor **no** implementa un detector nuevo. Delega en lo existente:
 
 Regla W3U: `CatalogExtractionState=unsupported_format`, `reason=parse_error` **no**; se usa el estado
 propio y se registra `unsupported_format` con evidencia. No se genera ningún canal, no se asigna
-`incompatible` y no se declara soporte (A4 sigue abierto, `fase-1/03:338`).
+`incompatible` y no se declara soporte. W3U es formato no soportado con motivo explícito (decisión
+2026-12-16) y no condiciona el cierre.
 
 La detección es **por contenido y estructura**, con la extensión como pista secundaria únicamente.
 

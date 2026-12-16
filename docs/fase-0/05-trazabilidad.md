@@ -1,5 +1,9 @@
 # Fase 0/1 — Matriz de trazabilidad
 
+> **Nota (2026-12-16).** Matriz histórica de Fase 0/1. El estado vigente vive en `README.md` y en
+> `docs/operatividad/2026-12-15-matriz-maestra-cierre.md`. W3U pasó a formato no soportado con motivo
+> explícito (no bloquea el cierre) y A16 se retiró como criterio.
+
 Cada requisito de `SPEC.md` se vincula a un elemento de diseño, un módulo y una prueba concreta. Ninguna
 capacidad se declara implementada: la columna **Estado** refleja la realidad actual (diseño y contratos
 entregados, corregidos en la revisión 2 y aprobados por el propietario el 2026-12-13 — ver `SPEC.md` §24;

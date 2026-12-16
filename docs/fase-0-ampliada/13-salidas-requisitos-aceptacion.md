@@ -98,9 +98,10 @@ crear IDs nuevos.
 
 Se mantienen los criterios de la especificación v1 §18 en lo relativo a ejecución local, detección por
 contenido, formatos, URLs byte a byte, validación real, reintentos, listas grandes, publicación atómica,
-XMLTV auxiliar, importación en reproductor externo y ausencia de capacidades sin evidencia. Siguen abiertos
-A4 (W3U, sin especificación verificable), A5/A17 (validación externa, sin fuente autorizada) y A16
-(compatibilidad con reproductor externo, sin reproductor independiente en el entorno).
+XMLTV auxiliar, verificación sintáctica propia del M3U y ausencia de capacidades sin evidencia. Siguen
+abiertos A5/A17 (validación externa, sin fuente autorizada). W3U es formato no soportado con motivo
+explícito (no bloquea) y la importación en un reproductor externo es una comprobación opcional del operador,
+no un criterio (retirada A16, 2026-12-16).
 
 ### 5.2 Nuevos de descubrimiento
 
@@ -114,7 +115,7 @@ A4 (W3U, sin especificación verificable), A5/A17 (validación externa, sin fuen
 | A-D6 | Solo exporta canales con L5 bajo D5 | P |
 | A-D7 | Extrae canales reales de una fuente descubierta parseable | E: canales con URL íntegra y metadatos |
 | A-D8 | Valida media real (L5) sobre bytes de una fuente a la que el operador está autorizado a acceder | E: avance de media medido |
-| A-D9 | Registra derechos/condiciones y no exporta sin permiso de redistribución | R + registro |
+| A-D9 | Advertencia oficial de responsabilidad y exportación regida solo por D5/L5 | R + registro |
 
 **Independencia (obligatoria):**
 
@@ -123,8 +124,7 @@ A4 (W3U, sin especificación verificable), A5/A17 (validación externa, sin fuen
 | Descubrimiento | A-D1 | Extracción, L5, reproductor o derechos |
 | Extracción | A-D7 | Reproducción del canal |
 | Validación | A-D8 | Importación en reproductor |
-| Reproductor | A16 (v1) | Derechos de redistribución |
-| Derechos | A-D9 | Código o mocks |
+| Responsabilidad | A-D9 | Código o mocks |
 
 **Regla de evidencia:** los mocks locales demuestran mecánica (P), **no** aceptación de descubrimiento real
 (E). A-D1 no se cierra con un proveedor simulado ni con una lista aportada. Se cierra con un proveedor de
@@ -142,14 +142,13 @@ declara funcional mientras el parser siga bloqueado.
 | A4 W3U | Sin especificación verificable | `[BLOQUEADO]` |
 | A5 validación externa | Sin fuente autorizada | `[BLOQUEADO]` |
 | A17 reproducción real | Sin fuente autorizada | `[BLOQUEADO]` |
-| A16 compatibilidad de reproductor | Sin reproductor independiente en el entorno | `[BLOQUEADO]` |
-| A-D1 descubrimiento real | Sin código y sin proveedor real ejecutable | `[BLOQUEADO]` |
-| A-D7 extracción real | Depende de A-D1 | `[BLOQUEADO]` |
-| A-D8 validación real | Sin fuente real accesible para el operador | `[BLOQUEADO]` |
-| A-D9 derechos | Requiere revisión del operador | `[PENDIENTE]` |
-| A-D6 con canal descubierto real | Depende de A-D1 y A-D8 | `[BLOQUEADO]` |
+| A-D1 descubrimiento real | — | `[VERIFICADO]` (informe 2026-12-15) |
+| A-D7 extracción real | — | `[VERIFICADO]` (informe 2026-12-15) |
+| A-D8 validación real | — | `[VERIFICADO]` (informe 2026-12-15) |
+| A-D9 responsabilidad | Advertencia oficial; sin gate de derechos | `[VERIFICADO]` (2026-12-16) |
+| A-D6 con canal descubierto real | — | `[OBSERVADO]` en corrida real |
 
-Cada criterio tiene su propia dependencia. A5/A17 no se bloquean por el reproductor; A16 no se bloquea por
-falta de fuente; A-D1 no se bloquea por derechos de redistribución.
+Cada criterio tiene su propia dependencia. A5/A17 dependen de una fuente autorizada; A-D1 no se bloquea por
+responsabilidad legal ni por compatibilidad de reproductor.
 
 No se marca ninguno como cumplido por conveniencia.

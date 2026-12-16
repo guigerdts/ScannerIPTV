@@ -13,7 +13,7 @@
 | **F1 bis** | Contratos de descubrimiento | `DiscoveryProvider`, `SourceKind` extendido, enums de fuente, esquemas de frontier/procedencia, gramática CLI, ratificación de dependencia HTML | Revisión de contratos aprobada por el propietario | Pendiente |
 | **F2 bis** | Motor de descubrimiento MVP | Proveedores + crawler + frontier + extractor + procedencia | Pruebas P de mecánica en verde; aislamiento de fallos | Pendiente |
 | **F3 bis** | Integración con validación | Candidatos → L0–L5 → D5 → M3U; informes | E2E mecánico; sin regresiones en validación existente | Pendiente |
-| **F4 bis** | Validación real y endurecimiento | Evidencia E con proveedor y fuente reales; cobertura; seguridad | A-D1, A-D7, A-D8 y A-D9 evaluados **por separado**; A16 con reproductor real | Pendiente |
+| **F4 bis** | Validación real y endurecimiento | Evidencia E con proveedor y fuente reales; cobertura; seguridad | A-D1, A-D7 y A-D8 evaluados **por separado**; A-D9 como advertencia de responsabilidad | Cumplido (2026-12-15) |
 
 ## 2. Reglas de avance
 
@@ -38,7 +38,7 @@
 | PR-08 | Algoritmo de normalización IDN | Diseño | F1 bis | ¿Aceptar IDN? ¿Con qué módulo? |
 | PR-09 | W3U | Externo | Fase posterior | Sin spec verificable, no se implementa |
 | PR-10 | Validación externa A5/A17 | Externo | F4 bis | Requiere fuente autorizada y reproducción real |
-| PR-11 | Compatibilidad con reproductor A16 | Externo | F4 bis | Requiere reproductor independiente real |
+| PR-11 | Verificación sintáctica propia del M3U | Propia | F4 bis | Reemplaza A16: sin dependencia de reproductor |
 | PR-12 | Cobertura mínima aceptable de descubrimiento | Producto | F4 bis | Definir umbral además de "≥ 1" |
 | PR-13 | `AllowLocalDir` sin uso | Código | F1 bis | Implementar siembra por directorio o eliminar la promesa |
 | PR-14 | Deriva documental futura | Proceso | Continuo | Reauditar tras cada fase |
@@ -50,8 +50,7 @@
 | A-D1 Descubrimiento | Un proveedor de descubrimiento real permitido (repo/página/directorio/búsqueda) y ejecución registrada | Validación multimedia, reproductor, derechos de redistribución | Declarar "no hay descubrimiento" cuando falla la reproducción |
 | A-D7 Extracción | Una fuente descubierta que sea lista/catálogo parseable | Reproducción del canal | Confundir extracción con validación |
 | A-D8 Validación | Bytes reales de una fuente a la que el operador está autorizado a acceder | Redistribución permitida | Bloquear A-D8 por derechos |
-| A16 Reproductor | Un reproductor independiente real | Fuente nueva | Bloquear A16 por falta de fuente |
-| A-D9 Derechos | Revisión de licencia/ToS por el operador | Código nuevo | Exportar sin derecho o no medir nada |
+| A-D9 Responsabilidad | Advertencia oficial y exportación regida solo por D5/L5 | Código nuevo | Confundir validez técnica con autorización legal |
 
 Cada criterio se cierra con su propia evidencia. Un mock nunca cierra A-D1.
 

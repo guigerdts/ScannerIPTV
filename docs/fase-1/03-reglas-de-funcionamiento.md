@@ -322,7 +322,7 @@ Rotación: `journal.keep_runs` corridas; las más antiguas se eliminan al cerrar
 | Stream directo | Sniff de contenedor + L4 + L5 continuo | TS/fMP4 servido por host local y autorizado |
 | Xtream | Catálogo + URLs | Host autorizado del usuario |
 | XMLTV | Parseo y exportación separada | Guía de muestra propia |
-| W3U | **Requisito pendiente, no soportado** (D8) | Ver §8.1 |
+| W3U | **Formato no soportado con motivo explícito** (D8) | Ver §8.1; no bloquea el cierre |
 | JSON de catálogo IPTV | Adaptador documentado, no implementado | Esquema documentado y muestras |
 | Stalker / MAG | **No soportado** | Sin documentación ni muestras |
 | DRM | **No soportado** → `incompatible` | No se intenta descifrar |
@@ -331,27 +331,26 @@ Rotación: `journal.keep_runs` corridas; las más antiguas se eliminan al cerrar
 
 Una fila sin evidencia es una fila sin soporte, aunque el binario de ffmpeg tenga el demuxer.
 
-### 8.1 W3U: requisito original frente a soporte actual
+### 8.1 W3U: formato no soportado (decisión 2026-12-16)
 
-W3U **no se elimina del alcance**. Se registra como requisito pendiente de aceptación.
+W3U se clasifica como **formato no soportado con motivo explícito**. No condiciona el cierre del producto y
+no exige adaptador, muestras ni documentación externa para cerrar.
 
 | Aspecto | Estado |
 |---|---|
-| Requisito original | `SPEC.md` §4.1 (listas W3U basadas en JSON, esquema validado antes de procesar), §11 (exportación opcional con serializador probado) y criterio A4 |
+| Decisión | W3U se reconoce y se rechaza con `w3u.unsupported` / `unsupported_format`; nunca como canal muerto |
 | Soporte actual | **No soportado** (D8 ratificada) |
-| Motivo del bloqueo | No hay especificación verificable ni muestras; la búsqueda web devolvió HTTP 402. Implementar por conjetura violaría R2 (veracidad) |
-| Evidencia necesaria | Especificación pública estable **o** muestras reales suficientes para construir y probar un adaptador |
-| Pruebas obligatorias al desbloquear | Parseo con esquema validado, rechazo de JSON arbitrario, round-trip, exportación W3U solo si el serializador cumple el esquema y un reproductor real lo acepta |
-| Impacto en aceptación | **A4 no se puede cerrar**. El producto no puede declararse completo mientras A4 siga abierto |
-| Relación con JSON de catálogo | Son requisitos distintos: JSON de catálogo IPTV se admite con adaptador documentado; W3U exige su propio esquema. No son sinónimos |
+| Motivo | No hay especificación verificable ni adaptador implementado y probado; implementar por conjetura violaría R2 (veracidad) |
+| Impacto en aceptación | **Ninguno**: no se declara soportado y no bloquea el cierre |
+| Si en el futuro aparece una especificación estable | Se evalúa como requisito nuevo con su propio adaptador y pruebas |
+| Relación con JSON de catálogo | Son requisitos distintos: JSON de catálogo IPTV se admite con adaptador documentado; W3U no se confunde con él |
 
 ## 9. Limitaciones pendientes (no se ocultan)
 
-1. **Sin fuentes IPTV autorizadas** del usuario: A5, A16 y A17 no se pueden cerrar. Fase 3 y 4 dependen de
-   ellas.
-2. **Sin reproductor local** (mpv/vlc/mediainfo ausentes): la reproducción real se valida con el reproductor
-   externo del usuario, nunca dentro del proyecto.
-3. **W3U** sigue sin especificación verificable (§8.1). A4 permanece abierto.
+1. **Sin fuentes IPTV autorizadas** del usuario: A5 y A17 no se pueden cerrar. Fase 3 y 4 dependen de ellas.
+2. **Sin reproductor local** (mpv/vlc/mediainfo ausentes): la importación en un reproductor externo es una
+   comprobación opcional del operador; la verificación del M3U es propia y sintáctica.
+3. **W3U** es un formato no soportado con motivo explícito (§8.1); no bloquea el cierre.
 4. **DASH es validación, no cliente de reproducción**: L5 sobre una representación no garantiza que un
    reproductor cualquiera lo reproduzca.
 5. **L0/L3 no están medidos** contra hosts reales; sus presupuestos son estimaciones.

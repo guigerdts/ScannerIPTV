@@ -289,7 +289,8 @@ Por defecto solo `functional`. `--include-warnings` añade `functional_with_warn
 ## 15. Entradas y formatos admitidos (conservado de v1)
 
 Detección por contenido, no por extensión. Se admiten: M3U básicas/extendidas; M3U8 como lista UTF-8,
-diferenciada de manifiesto HLS; W3U validado por esquema (D8: `[BLOQUEADO]` sin especificación verificable);
+diferenciada de manifiesto HLS; W3U reconocido y clasificado como **formato no soportado** con motivo explícito (D8: sin adaptador ni
+especificación verificable; no condiciona el cierre);
 JSON de catálogo IPTV mediante adaptador documentado; URLs HTTP/HTTPS con redirecciones; listas sin
 extensión; URLs directas de streams (modalidad B); Xtream Codes (catálogo Live/categorías/metadatos,
 credenciales aportadas); XMLTV como EPG auxiliar separada. Distinguir lista vs. manifiesto HLS master/media,
@@ -386,14 +387,22 @@ autorizada).
 ### 22.1 Conservados de v1 (modalidad B)
 
 Se mantienen los criterios de `SPEC-v1` §18 en lo relativo a: ejecución local; detección por contenido;
-M3U/M3U8/HLS; W3U/JSON mediante esquemas validados (`[BLOQUEADO]` while A4 abierto); URLs remotas y Xtream;
+M3U/M3U8/HLS; W3U como formato no soportado con motivo explícito y JSON de catálogo mediante esquema
+validado; URLs remotas y Xtream;
 distinción lista/manifiesto/TS/XMLTV; normalización de metadatos; validación multimedia real; reintentos;
-listas grandes; M3U UTF-8 atómico; XMLTV auxiliar; importación y reproducción en reproductor externo;
-pruebas documentadas; independencia; sin capacidades sin evidencia.
+listas grandes; M3U UTF-8 atómico; XMLTV auxiliar; verificación sintáctica y estructural propia del M3U (la
+importación en un reproductor externo es una comprobación opcional del operador, no un criterio); pruebas
+documentadas; independencia; sin capacidades sin evidencia.
 
 ### 22.2 Nuevos (modalidad A — descubrimiento)
 
-- [ ] **A-D1 (descubrimiento real).** El Scanner descubre autónomamente al menos una fuente IPTV real
+> **Enmienda 2026-12-16.** A-D1, A-D7 y A-D8 se reconcilian con el informe real
+> `docs/operatividad/2026-12-15-informe-operatividad-descubrimiento.md` y quedan verificados. A-D9 se
+> adapta a la política de responsabilidad del usuario: se elimina toda compuerta de exportación por falta de
+> declaración de derechos y se conserva la procedencia. A16 (compatibilidad con un reproductor externo) se
+> retira como criterio. Justificación: la orden del propietario del 2026-12-16.
+
+- [x] **A-D1 (descubrimiento real).** El Scanner descubre autónomamente al menos una fuente IPTV real
       mediante un **proveedor de descubrimiento real**, sin recibir una lista ni una URL como entrada manual
       y **sin sustituir el proveedor por un mock**. Se admiten repositorios públicos, páginas públicas,
       directorios y mecanismos de búsqueda permitidos. La prueba registra: proveedor utilizado, consulta,
@@ -404,13 +413,16 @@ pruebas documentadas; independencia; sin capacidades sin evidencia.
 - [ ] **A-D4.** Respeta la política de acceso; no evade controles.
 - [ ] **A-D5.** Conserva procedencia y descartes de forma redactada y trazable.
 - [ ] **A-D6.** Un canal descubierto solo se exporta si alcanza L5 bajo D5.
-- [ ] **A-D7 (extracción real).** A partir de una fuente descubierta que resulte ser una lista o catálogo
+- [x] **A-D7 (extracción real).** A partir de una fuente descubierta que resulte ser una lista o catálogo
       parseable, extrae canales con URL íntegra y metadatos preservados.
-- [ ] **A-D8 (validación multimedia real).** Sobre bytes reales de una fuente a la que el operador está
+- [x] **A-D8 (validación multimedia real).** Sobre bytes reales de una fuente a la que el operador está
       autorizado a acceder, L5 avanza media con el parser propio; un mock o un manifiesto sintético no cierra
       este criterio. No requiere permiso de redistribución.
-- [ ] **A-D9 (derechos y redistribución).** Registra las condiciones de uso de la fuente y no exporta
-      contenido cuya redistribución no esté permitida al operador.
+- [x] **A-D9 (responsabilidad del usuario).** ScannerIPTV informa y valida técnicamente; **no** certifica
+      titularidad, licencias ni autorización legal. La exportación se rige solo por D5/L5 y **no** se bloquea
+      por la ausencia de una declaración de derechos: la advertencia oficial de responsabilidad se muestra en
+      la CLI y en la documentación, y la procedencia (proveedor, consulta, profundidad, veredicto) se
+      conserva de forma redactada.
 
 **A-D1 no exige** que la fuente permita redistribuir su contenido, **no** exige validación multimedia y
 **no** exige compatibilidad con reproductor. Son criterios independientes: mezclarlos convierte un fallo de
@@ -423,14 +435,14 @@ derechos o de reproducción en un falso fallo de descubrimiento.
 | Descubrimiento real | A-D1 | Ejecución con proveedor real permitido; registro completo del hallazgo | No prueba extracción, reproducción ni derechos |
 | Extracción real | A-D7 | Fuente descubierta parseable → canales extraídos con URL íntegra | No prueba que el medio reproduzca |
 | Validación multimedia real | A-D8 | L5 con avance de media sobre bytes reales | No prueba compatibilidad de reproductor |
-| Compatibilidad con reproductor | A16 (v1) | Importación y reproducción en un reproductor independiente real | No prueba derechos de redistribución |
-| Derechos y redistribución | A-D9 | Revisión de licencia/ToS y registro de condiciones | No es requisito para demostrar A-D1 |
+| Responsabilidad del usuario | A-D9 | Advertencia oficial + exportación regida solo por D5/L5 | No certifica titularidad ni licencias |
 
 Ningún eje se cierra por inferencia de otro. Un resultado de un eje no se presenta como evidencia de otro.
 
 **W3U.** El descubrimiento **puede reconocer y registrar** una referencia W3U como fuente candidata con
-`unsupported_format`. Eso no la declara extraíble ni funcional: el parser W3U sigue `[BLOQUEADO]` hasta
-contar con especificación verificable y pruebas.
+`unsupported_format`. Eso no la declara extraíble ni funcional: W3U es un **formato no soportado** con motivo
+explícito (no hay especificación verificable ni adaptador implementado). No condiciona el cierre del
+producto, no exige muestras ni documentación externa, y no se confunde con un catálogo JSON.
 
 ## 23. Plan de fases (actualizado)
 
@@ -508,8 +520,10 @@ defectos críticos o pruebas obligatorias fallidas.
 ## 28. Independencia del proyecto
 
 Proyecto completamente independiente. No importa, reutiliza, modifica ni depende del código, base de datos,
-componentes, configuración, build ni infraestructura de otra aplicación IPTV. La validación del M3U se hace
-con reproductores externos como herramientas de prueba, lo que no los convierte en parte del proyecto.
+componentes, configuración, build ni infraestructura de otra aplicación IPTV. La verificación del M3U es
+propia (sintáctica, estructural y de integridad) y no depende de ningún reproductor concreto: importar la
+lista en un reproductor externo es una comprobación opcional del operador, nunca una dependencia ni un
+criterio de aceptación.
 
 ## 29. Dependencias externas (evaluación, no adopción)
 
@@ -540,14 +554,13 @@ existente ni a cambiar D5 por conveniencia.
 | Clasificación 9 estados + D5 | `[IMPLEMENTADO]` |
 | Deduplicación de canales | `[IMPLEMENTADO]` |
 | Publicación atómica + journal redactado | `[IMPLEMENTADO]` |
-| Descubrimiento autónomo (proveedores, crawler, frontier) | `[DISEÑADO / NO IMPLEMENTADO]` |
-| Extracción de enlaces HTML | `[DISEÑADO / NO IMPLEMENTADO]` |
-| Procedencia de descubrimiento | `[DISEÑADO / NO IMPLEMENTADO]` |
-| Deduplicación de fuentes | `[DISEÑADO / NO IMPLEMENTADO]` |
-| W3U real | `[BLOQUEADO]` (sin spec/muestras) |
+| Descubrimiento autónomo (proveedores, crawler, frontier) | `[IMPLEMENTADO Y VALIDADO]` (corridas reales 2026-12-15) |
+| Extracción de enlaces HTML | `[IMPLEMENTADO]` |
+| Procedencia de descubrimiento | `[IMPLEMENTADO]` (redactada, D6) |
+| Deduplicación de fuentes | `[IMPLEMENTADO]` |
+| W3U | `[NO SOPORTADO]` (formato no soportado con motivo explícito; no bloquea) |
 | Validación externa con fuentes reales (A5/A17) | `[BLOQUEADO]` (sin fuente autorizada) |
-| Compatibilidad con reproductor externo (A16) | `[BLOQUEADO]` (sin reproductor independiente) |
-| Descubrimiento, extracción y validación reales (A-D1/A-D7/A-D8) | `[BLOQUEADO]` (sin implementación; A-D8 además sin fuente autorizada) |
+| Descubrimiento, extracción y validación reales (A-D1/A-D7/A-D8) | `[VERIFICADO]` (informe 2026-12-15: A-D1, A-D7, A-D8) |
 
 ## 32. Instrucción final para OpenCode
 

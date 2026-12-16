@@ -1,5 +1,10 @@
 # Fase 0 — Diagnóstico del entorno
 
+> **Nota de vigencia (2026-12-16).** Documento histórico de Fase 0. W3U es hoy un formato no soportado
+> con motivo explícito (no bloquea el cierre) y A16 (compatibilidad con un reproductor externo) se retiró
+> como criterio: la compatibilidad se verifica con pruebas propias, nunca dependiendo de un reproductor.
+> Estado vigente: `README.md` y `docs/operatividad/2026-12-15-matriz-maestra-cierre.md`.
+
 Medición ejecutada el 2026-12-13. Todo dato aquí fue observado en esta máquina; nada proviene de
 suposiciones. Los comandos de verificación se indican para poder reproducir cada cifra.
 

@@ -126,8 +126,8 @@ Estos requisitos son **compatibles** con el descubrimiento y deben mantenerse in
 - Reproductor, GUI, panel de administración.
 - Evasión de controles de acceso de cualquier tipo.
 - Dependencia de backend cloud propio obligatorio.
-- Modificación o dependencia de otra aplicación IPTV (incluida CoperNicoTV: solo se garantiza que el M3U
-  generado sea compatible con reproductores externos, incluido aquel).
+- Modificación o dependencia de otra aplicación IPTV (solo se garantiza que el M3U
+  generado sea compatible, de forma sintáctica, con reproductores externos).
 
 ## 4. Impacto de aprobar esta enmienda
 
