@@ -2,7 +2,6 @@ package e2e
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -146,11 +145,9 @@ func TestAutonomousDiscoveryToExport(t *testing.T) {
 		t.Fatalf("la fuente del canal no es discovered: %#v", channels[0].Source)
 	}
 
-	// A-D9: una fuente descubierta sin declaración del operador queda en
-	// permission_unknown y no se exporta aunque el canal sea funcional (L5).
-	if len(rep.Sources) != 1 || rep.Sources[0].Rights.State != contract.RightsPermissionUnknown {
-		t.Fatalf("derechos de fuente descubierta = %#v", rep.Sources)
-	}
+	// Política de responsabilidad: no se exige declaración de derechos por fuente.
+	// Un canal descubierto y funcional (L5) se exporta; la validez técnica la decide
+	// D5/L5 y la responsabilidad legal es del usuario (advertencia oficial).
 	code, rep2 := app.Run(context.Background(), app.Options{
 		Config:   cfg,
 		Channels: channels,
@@ -159,39 +156,11 @@ func TestAutonomousDiscoveryToExport(t *testing.T) {
 		Command:  []string{"discover"},
 		Stderr:   &strings.Builder{},
 	})
-	if code != 1 {
-		t.Fatalf("sin permiso de redistribución: exit %d, se esperaba 1", code)
-	}
-	if rep2.Exportable != 0 || rep2.RightsExcluded != 1 {
-		t.Fatalf("exportables=%d excluidos=%d: %#v", rep2.Exportable, rep2.RightsExcluded, rep2.Entries)
-	}
-	if _, err := os.Stat(cfg.Export.Output); !os.IsNotExist(err) {
-		t.Fatalf("sin permiso no debe publicarse el M3U: err=%v", err)
-	}
-
-	// Con una licencia declarada por el operador (evidencia, fecha y alcance), el
-	// mismo canal funcional se exporta. El permiso es un eje independiente de L5.
-	rights := contract.RightsRecord{
-		State:    contract.RightsLicenseDeclared,
-		License:  "CC-BY-4.0",
-		Evidence: []string{"docs/licencia-fuente.txt"},
-		Date:     "2026-12-15",
-		Scope:    "redistribución del M3U",
-	}
-	code, rep3 := app.Run(context.Background(), app.Options{
-		Config:        cfg,
-		Channels:      channels,
-		ChannelRights: []contract.RightsRecord{rights},
-		Output:        cfg.Export.Output,
-		Version:       "test",
-		Command:       []string{"discover"},
-		Stderr:        &strings.Builder{},
-	})
 	if code != 0 {
-		t.Fatalf("validación/exportación: exit %d", code)
+		t.Fatalf("exportación sin declaración de derechos: exit %d, se esperaba 0", code)
 	}
-	if rep3.Exportable != 1 || rep3.RightsExcluded != 0 {
-		t.Fatalf("exportables = %d excluidos=%d, detalle: %#v", rep3.Exportable, rep3.RightsExcluded, rep3.Entries)
+	if rep2.Exportable != 1 {
+		t.Fatalf("exportables = %d, detalle: %#v", rep2.Exportable, rep2.States)
 	}
 
 	pl := parsePlaylist(t, cfg.Export.Output)

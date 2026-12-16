@@ -26,7 +26,6 @@ const (
 	DefaultMaxParserNodes = 100_000
 	DefaultMaxURLLength   = 8192
 	parseDepthLimit       = 512
-	sniffBytes            = 16 << 10
 )
 
 // ExtractionInput es un documento ya descargado y acotado por el crawler.
@@ -40,6 +39,12 @@ type ExtractionInput struct {
 	MaxReferences    int
 	MaxNodes         int
 	MaxURLLength     int
+	// MinConfidence es el umbral de detección efectivo (detect.min_confidence).
+	// Cero usa el default del detector: el extractor no fija umbrales propios.
+	MinConfidence float64
+	// SniffBytes es el techo de detección (`limits.sniff_bytes`). Cero usa el
+	// default documentado; el extractor no fija un techo propio.
+	SniffBytes int
 }
 
 // Reference es una URL extraída de un documento. Resolved solo es true cuando era
@@ -103,26 +108,23 @@ func Extract(in ExtractionInput) ExtractionResult {
 		res.setCode("size_exceeded")
 	}
 
-	head := body
-	if len(head) > sniffBytes {
-		head = head[:sniffBytes]
+	hdr := http.Header{}
+	if in.ContentType != "" {
+		hdr.Set("Content-Type", in.ContentType)
 	}
-	// W3U es requisito abierto (A4): se reconoce para rechazarlo con precisión. No
-	// genera canales, no se declara soporte y jamás se marca «incompatible».
-	if w3u.Detect(head) {
+	det := detect.NewWithSniff(in.MinConfidence, in.SniffBytes).Detect(body, hdr, "")
+	res.Kind = det.Kind
+
+	// W3U es un formato no soportado (D8): se reconoce para rechazarlo con precisión.
+	// La firma es la misma que usa la validación de fuentes, así el mismo documento no
+	// recibe dos clases distintas. No genera canales y jamás se marca «incompatible».
+	if w3u.Detect(body) || evidenceMentions(det.Evidence, "w3u") {
 		res.Document = "w3u"
 		res.State = ExtractUnsupportedFormat
 		res.setCode("unsupported_format")
 		res.Warnings = append(res.Warnings, "extract.w3u_unsupported")
 		return res
 	}
-
-	hdr := http.Header{}
-	if in.ContentType != "" {
-		hdr.Set("Content-Type", in.ContentType)
-	}
-	det := detect.New(0.8).Detect(head, hdr, "")
-	res.Kind = det.Kind
 
 	if isHTMLDocument(body, in.ContentType) {
 		return extractHTML(in, body, res, maxRefs, maxNodes, maxURL)
@@ -303,7 +305,7 @@ func decodeHTML(body []byte, contentType string, maxDoc int64) ([]byte, string, 
 		name = "utf-8"
 	}
 	limit := int64(len(body))
-	if maxDoc > 0 && limit < maxDoc {
+	if maxDoc > 0 && maxDoc < limit {
 		limit = maxDoc
 	}
 	decoded, rerr := io.ReadAll(io.LimitReader(r, limit+1))
@@ -421,7 +423,14 @@ func collectReferences(root *html.Node, base string, maxRefs, maxNodes, maxURL i
 				dropped++
 				return
 			}
-			resolved = urlutil.Resolve(base, raw)
+			rel := raw
+			if hostPortRef(raw) {
+				// «host:puerto/ruta» no declara esquema: url.Parse lo leería como
+				// esquema «host» y la referencia se perdería. Se resuelve como ruta
+				// relativa (RFC 3986 §4.2) anteponiendo «./».
+				rel = "./" + raw
+			}
+			resolved = urlutil.Resolve(base, rel)
 		}
 		if err := urlutil.CheckScheme(resolved); err != nil {
 			dropped++
@@ -499,6 +508,10 @@ func attrValue(n *html.Node, key string) string {
 // hasForeignScheme detecta esquemas como javascript:, mailto: o data: antes de
 // resolver: url.Parse los trataría como referencias relativas.
 func hasForeignScheme(raw string) bool {
+	if hostPortRef(raw) {
+		// Un puerto no es un esquema: «host:8080/path» se resuelve contra la base.
+		return false
+	}
 	i := strings.IndexByte(raw, ':')
 	if i <= 0 {
 		return false
@@ -510,8 +523,7 @@ func hasForeignScheme(raw string) bool {
 	if strings.EqualFold(head, "http") || strings.EqualFold(head, "https") {
 		return false
 	}
-	// Un puerto no es un esquema: «host:8080/path» no debe confundirse. Un esquema
-	// empieza por letra y continúa con letras, dígitos, «+», «-» o «.».
+	// Un esquema empieza por letra y continúa con letras, dígitos, «+», «-» o «.».
 	for j, r := range head {
 		switch {
 		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z':
@@ -524,6 +536,43 @@ func hasForeignScheme(raw string) bool {
 		}
 	}
 	return true
+}
+
+// hostPortRef informa si raw tiene forma «host:puerto» o «host:puerto/ruta» sin
+// esquema declarado. El prefijo tras «:» debe ser numérico y terminar ahí o en «/»,
+// «?» o «#»; «http:8080/x» y «mailto:a@b» no califican.
+func hostPortRef(raw string) bool {
+	i := strings.IndexByte(raw, ':')
+	if i <= 0 {
+		return false
+	}
+	head := raw[:i]
+	if strings.ContainsAny(head, "/?#") {
+		return false
+	}
+	if strings.EqualFold(head, "http") || strings.EqualFold(head, "https") {
+		return false
+	}
+	rest := raw[i+1:]
+	digits := 0
+	for digits < len(rest) && rest[digits] >= '0' && rest[digits] <= '9' {
+		digits++
+	}
+	if digits == 0 {
+		return false
+	}
+	return digits == len(rest) || strings.ContainsRune("/?#", rune(rest[digits]))
+}
+
+// evidenceMentions informa si alguna evidencia nombra el término (sin distinguir
+// mayúsculas). Se usa para alinear el extractor con el detector.
+func evidenceMentions(ev []string, needle string) bool {
+	for _, e := range ev {
+		if strings.Contains(strings.ToLower(e), needle) {
+			return true
+		}
+	}
+	return false
 }
 
 // textURLs extrae URLs http(s) literales de un nodo de texto. No interpreta

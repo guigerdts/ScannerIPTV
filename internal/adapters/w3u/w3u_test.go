@@ -1,18 +1,16 @@
 package w3u
 
 import (
+	"strings"
 	"testing"
 
 	"scanneriptv/internal/contract"
 )
 
-func TestCurrentRequirementStaysOpen(t *testing.T) {
+func TestCurrentReportsUnsupportedFormat(t *testing.T) {
 	st := Current()
-	if st.Requirement != StatePending {
-		t.Fatalf("estado %s", st.Requirement)
-	}
-	if st.ClosesA4 {
-		t.Fatal("W3U no puede cerrar A4 sin especificación")
+	if st.Format != FormatUnsupported {
+		t.Fatalf("estado %s", st.Format)
 	}
 	if st.Reason == "" || st.Evidence == "" {
 		t.Fatal("falta justificación trazable")
@@ -47,5 +45,16 @@ func TestDetectRequiresDeclaredKey(t *testing.T) {
 		if got := Detect([]byte(tc.in)); got != tc.want {
 			t.Errorf("Detect(%q) = %v", tc.in, got)
 		}
+	}
+}
+
+func TestCurrentReportsUnsupportedFormatNoGate(t *testing.T) {
+	st := Current()
+	joined := strings.ToLower(st.Reason + " " + st.Evidence)
+	if !strings.Contains(joined, "formato no soportado") {
+		t.Fatalf("el motivo debe clasificar W3U como formato no soportado: %q", joined)
+	}
+	if strings.Contains(joined, "requisito pendiente") {
+		t.Fatalf("W3U no debe seguir presentado como requisito pendiente: %q", joined)
 	}
 }

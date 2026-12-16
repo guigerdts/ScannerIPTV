@@ -26,10 +26,7 @@ type RunInfo struct {
 	Partial   bool
 	Failed    []contract.SourceID
 	Truncated []contract.SourceID
-	// Rights registra las condiciones de uso resueltas por fuente (A-D9); se
-	// persisten redactadas (D6) en run.json.
-	Rights  []contract.RightsRecord
-	Started time.Time
+	Started   time.Time
 }
 
 // RealClock implementa contract.Clock con el reloj del sistema.
@@ -55,7 +52,7 @@ type Journal struct {
 }
 
 // New crea el directorio de la corrida y escribe run.json.
-func New(baseDir string, info RunInfo, keep int, withState bool, clk contract.Clock) (*Journal, error) {
+func New(baseDir string, info RunInfo, withState bool, clk contract.Clock) (*Journal, error) {
 	if clk == nil {
 		clk = RealClock{}
 	}
@@ -68,7 +65,9 @@ func New(baseDir string, info RunInfo, keep int, withState bool, clk contract.Cl
 	}
 	id := "run-" + info.Started.Format("20060102T150405Z") + "-" + suffix
 	dir := filepath.Join(baseDir, id)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	// El journal contiene huellas y URLs redactadas: mismo criterio que la corrida
+	// de descubrimiento (0700/0600), nunca permisos de lectura para terceros.
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("crear corrida: %w", err)
 	}
 	j := &Journal{
@@ -84,20 +83,19 @@ func New(baseDir string, info RunInfo, keep int, withState bool, clk contract.Cl
 	if err := j.writeRunJSON(); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(filepath.Join(dir, "events.jsonl"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	f, err := os.OpenFile(filepath.Join(dir, "events.jsonl"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("events.jsonl: %w", err)
 	}
 	j.events = f
 	if withState {
-		sf, err := os.OpenFile(filepath.Join(dir, "state.jsonl"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+		sf, err := os.OpenFile(filepath.Join(dir, "state.jsonl"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 		if err != nil {
 			_ = f.Close()
 			return nil, fmt.Errorf("state.jsonl: %w", err)
 		}
 		j.state = sf
 	}
-	_ = keep
 	return j, nil
 }
 
@@ -251,24 +249,78 @@ func (j *Journal) writeRunJSON() error {
 	info := map[string]any{
 		"version": j.info.Version,
 		"command": redactArgs(j.info.Command),
-		"config":  j.info.Config,
+		"config":  redactedConfig(j.info.Config),
 		"seed":    j.info.Seed,
 		"started": j.started.Format(time.RFC3339),
 		"sources": sourceIDs(j.info.Sources),
 		"partial": j.info.Partial,
 	}
-	if len(j.info.Rights) > 0 {
-		redacted := make([]contract.RightsRecord, len(j.info.Rights))
-		for i, r := range j.info.Rights {
-			redacted[i] = r.Redacted()
-		}
-		info["rights"] = redacted
+	path := filepath.Join(j.dir, "run.json")
+	return atomicfile.Publish(path, func(w io.Writer) error {
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		enc.SetEscapeHTML(false)
+		return enc.Encode(info)
+	}, func(data []byte) error {
+		var out map[string]any
+		return json.Unmarshal(data, &out)
+	})
+}
+
+// redactedConfig serializa la configuración y redacta valores sensibles: claves de
+// contraseña/secreto/token y URLs absolutas http(s) con userinfo, query o ruta. Un
+// valor que no es URL se conserva tal cual (D6).
+func redactedConfig(v any) any {
+	if v == nil {
+		return nil
 	}
-	data, err := json.MarshalIndent(info, "", "  ")
+	data, err := json.Marshal(v)
 	if err != nil {
-		return err
+		return map[string]string{"error": "configuración no serializable"}
 	}
-	return os.WriteFile(filepath.Join(j.dir, "run.json"), data, 0o644)
+	var out any
+	if err := json.Unmarshal(data, &out); err != nil {
+		return map[string]string{"error": "configuración no interpretable"}
+	}
+	return redactNode(out)
+}
+
+func redactNode(v any) any {
+	switch t := v.(type) {
+	case map[string]any:
+		for k, val := range t {
+			if isSensitiveKey(k) {
+				t[k] = "***"
+				continue
+			}
+			t[k] = redactNode(val)
+		}
+		return t
+	case []any:
+		for i := range t {
+			t[i] = redactNode(t[i])
+		}
+		return t
+	case string:
+		return redactURLText(t)
+	default:
+		return v
+	}
+}
+
+func isSensitiveKey(k string) bool {
+	l := strings.ToLower(k)
+	return strings.Contains(l, "password") || strings.Contains(l, "secret") || strings.Contains(l, "token")
+}
+
+func redactURLText(s string) string {
+	if !strings.Contains(s, "://") {
+		return s
+	}
+	// Redacción por defecto, no por allowlist: un esquema no HTTP (rtsp, udp, …) o
+	// una URL no interpretable también se tapan. contract.Redact devuelve
+	// `esquema:***` o `***`, nunca el original.
+	return contract.Redact(s)
 }
 
 // redactArgs oculta valores que parezcan secretos sin tocar nombres de archivo.

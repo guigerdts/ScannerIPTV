@@ -10,24 +10,40 @@ import (
 	"scanneriptv/internal/contract"
 )
 
-// Detector implementa contract.Detector con un umbral de confianza.
+// DefaultSniffBytes es el techo documentado de `limits.sniff_bytes`. Es solo el
+// default: la ruta de producción pasa el valor configurado con NewWithSniff.
+const DefaultSniffBytes = 32 << 10
+
+// Detector implementa contract.Detector con un umbral de confianza y el techo de
+// bytes que inspecciona.
 type Detector struct {
 	MinConfidence float64
+	SniffBytes    int
 }
 
-// New crea un detector. Un valor <= 0 usa 0.8, el default aprobado.
+// New crea un detector con el techo documentado de sniffing. Un umbral <= 0 usa 0.8.
 func New(minConfidence float64) *Detector {
+	return NewWithSniff(minConfidence, DefaultSniffBytes)
+}
+
+// NewWithSniff crea un detector con el techo explícito del llamador (por ejemplo
+// `limits.sniff_bytes`). Un techo <= 0 cae al default documentado.
+func NewWithSniff(minConfidence float64, sniffBytes int) *Detector {
 	if minConfidence <= 0 || minConfidence > 1 {
 		minConfidence = 0.8
 	}
-	return &Detector{MinConfidence: minConfidence}
+	if sniffBytes <= 0 {
+		sniffBytes = DefaultSniffBytes
+	}
+	return &Detector{MinConfidence: minConfidence, SniffBytes: sniffBytes}
 }
 
-const sniffLimit = 16 << 10 // 16 KiB bastan para firmas de manifiesto y contenedor
-
-// Detect clasifica los primeros bytes, las cabeceras y el nombre del recurso.
+// Detect clasifica los primeros bytes y las cabeceras. El nombre del recurso se
+// acepta por compatibilidad de llamadas pero nunca decide: la extensión es solo una
+// pista (D2), no una prueba de formato.
 func (d *Detector) Detect(head []byte, hdr http.Header, name string) contract.Detection {
-	res := classify(head, hdr, name)
+	_ = name
+	res := classify(head, hdr, d.SniffBytes)
 	if res.Kind != contract.KindUnknown && res.Confidence < d.MinConfidence {
 		res.Evidence = append(res.Evidence,
 			"confianza "+ftoa(res.Confidence)+" < umbral "+ftoa(d.MinConfidence))
@@ -50,7 +66,7 @@ func ftoa(f float64) string {
 	return "0.00"
 }
 
-func classify(head []byte, hdr http.Header, name string) contract.Detection {
+func classify(head []byte, hdr http.Header, sniff int) contract.Detection {
 	if len(head) == 0 {
 		if ct := contentType(hdr); isMediaType(ct) {
 			return contract.Detection{Kind: contract.KindDirectStream, Confidence: 0.4,
@@ -61,7 +77,7 @@ func classify(head []byte, hdr http.Header, name string) contract.Detection {
 
 	body := trimBOM(head)
 
-	if k, conf, ev := classifyText(body, hdr, name); k != contract.KindUnknown || len(ev) > 0 {
+	if k, conf, ev := classifyText(body, hdr, sniff); k != contract.KindUnknown || len(ev) > 0 {
 		return contract.Detection{Kind: k, Confidence: conf, Evidence: ev}
 	}
 	if k, conf, ev := classifyBinary(body, hdr); k != contract.KindUnknown {
@@ -81,10 +97,13 @@ func trimBOM(b []byte) []byte {
 	return b
 }
 
-func classifyText(body []byte, hdr http.Header, name string) (contract.Kind, float64, []string) {
+func classifyText(body []byte, hdr http.Header, sniff int) (contract.Kind, float64, []string) {
+	if sniff <= 0 {
+		sniff = DefaultSniffBytes
+	}
 	limit := len(body)
-	if limit > sniffLimit {
-		limit = sniffLimit
+	if limit > sniff {
+		limit = sniff
 	}
 	text := body[:limit]
 	upper := bytes.ToUpper(text)
@@ -121,7 +140,7 @@ func classifyText(body []byte, hdr http.Header, name string) (contract.Kind, flo
 		return contract.KindUnknown, 0, []string{"html: no es un recurso multimedia"}
 	}
 
-	// JSON: Xtream sí; W3U permanece no soportado (D8, pendiente de especificación).
+	// JSON: Xtream sí; W3U se reconoce como formato no soportado (D8).
 	trimmed := bytes.TrimSpace(text)
 	if len(trimmed) > 0 && (trimmed[0] == '{' || trimmed[0] == '[') {
 		if bytes.Contains(trimmed, []byte(`"user_info"`)) ||
@@ -130,14 +149,48 @@ func classifyText(body []byte, hdr http.Header, name string) (contract.Kind, flo
 			bytes.Contains(trimmed, []byte(`"stream_id"`)) {
 			return contract.KindXtreamCatalog, 0.9, []string{"json: claves de la API Xtream"}
 		}
-		// Sólo se nombra W3U cuando el documento declara esa clave o una lista de
-		// canales propia de un catálogo W3U; el resto es JSON sin adaptador.
-		if bytes.Contains(upper, []byte(`"W3U"`)) || bytes.Contains(upper, []byte(`"CHANNELS"`)) {
-			return contract.KindUnknown, 0, []string{"json: firma W3U; requisito pendiente sin especificación (D8)"}
+		// Sólo se nombra W3U cuando el documento declara la clave W3U. Un catálogo
+		// JSON genérico (por ejemplo con una clave "channels") no se confunde con W3U.
+		if HasW3USignature(trimmed) {
+			return contract.KindUnknown, 0, []string{"json: firma W3U; formato no soportado (sin adaptador, D8)"}
 		}
 		return contract.KindUnknown, 0, []string{"json: sin adaptador de catálogo"}
 	}
 	return contract.KindUnknown, 0, nil
+}
+
+// HasW3USignature es la única fuente de verdad de la firma W3U: un documento JSON
+// (objeto o arreglo) que declara una clave "w3u" sin distinguir mayúsculas. No
+// valida el esquema ni infiere soporte: sólo permite rechazarlo con precisión.
+// Un catálogo JSON genérico no es W3U.
+func HasW3USignature(head []byte) bool {
+	trimmed := bytes.TrimPrefix(head, []byte{0xEF, 0xBB, 0xBF})
+	trimmed = bytes.TrimSpace(trimmed)
+	if len(trimmed) == 0 || (trimmed[0] != '{' && trimmed[0] != '[') {
+		return false
+	}
+	const max = 512
+	if len(trimmed) > max {
+		trimmed = trimmed[:max]
+	}
+	for i := 0; i+6 <= len(trimmed); i++ {
+		if trimmed[i] != '"' {
+			continue
+		}
+		if !bytes.EqualFold(trimmed[i+1:i+4], []byte("w3u")) || trimmed[i+4] != '"' {
+			continue
+		}
+		// Debe ser una clave, no un valor: tras el cierre se exige «:». Un catálogo
+		// genérico con `"name":"w3u"` o `"provider":"w3u"` no es W3U.
+		j := i + 5
+		for j < len(trimmed) && (trimmed[j] == ' ' || trimmed[j] == '\t' || trimmed[j] == '\n' || trimmed[j] == '\r') {
+			j++
+		}
+		if j < len(trimmed) && trimmed[j] == ':' {
+			return true
+		}
+	}
+	return false
 }
 
 func isXMLTVRoot(upper []byte) bool {

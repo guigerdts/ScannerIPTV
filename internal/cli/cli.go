@@ -4,7 +4,6 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -244,19 +243,6 @@ func applyOverrides(cfg *config.Config, jobs, perHost int, timeout time.Duration
 	return cfg.Validate()
 }
 
-// RedactedConfig devuelve un mapa con la configuración efectiva sin secretos.
-func RedactedConfig(cfg config.Config) map[string]any {
-	data, err := json.Marshal(cfg)
-	if err != nil {
-		return map[string]any{"error": "configuración no serializable"}
-	}
-	var out map[string]any
-	if err := json.Unmarshal(data, &out); err != nil {
-		return map[string]any{"error": "configuración no interpretable"}
-	}
-	return out
-}
-
 func version() string { return "iptvscan 0.2.0 (fase-2)" }
 
 func usage(w io.Writer) {
@@ -271,10 +257,11 @@ func usage(w io.Writer) {
                   [--include-warnings | --strict] [--strict-sources]
   iptvscan discover [--config <json>] [--provider <id> | --providers <id,...>]
                     [--out <json> | --report <json>] [--export <m3u>]
-                    [--source-rights <json>]
                     [--resume <run_id>] [--dry-run]
                     [--include-warnings | --strict]
   iptvscan version
 
 códigos de salida: 0 artefacto publicado, 1 sin artefacto, 2 uso/configuración, 3 cancelado`)
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, NoticeResponsibility)
 }

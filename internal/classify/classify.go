@@ -3,8 +3,6 @@
 package classify
 
 import (
-	"strings"
-
 	"scanneriptv/internal/contract"
 )
 
@@ -108,13 +106,6 @@ func (p Policy) Export(s contract.State) bool {
 	return false
 }
 
-// ExportWithRights integra la capacidad técnica (D5) con el permiso de
-// redistribución (A-D9). Un canal funcional sin derecho de redistribución no se
-// exporta; el estado técnico no cambia por esta compuerta.
-func (p Policy) ExportWithRights(s contract.State, rights contract.RightsRecord) bool {
-	return p.Export(s) && rights.AllowsRedistribution()
-}
-
 // Level devuelve el nivel más alto alcanzado con evidencia correcta.
 func Level(ev []contract.Evidence) contract.Level {
 	var max contract.Level
@@ -144,26 +135,4 @@ func HasPlaybackWarning(ws []contract.Warning) bool {
 		}
 	}
 	return false
-}
-
-// CodePrefixUnknown indica un código de evidencia fuera del vocabulario. Solo se usa
-// en pruebas para detectar erratas.
-func CodePrefixUnknown(code string) bool {
-	if code == "" {
-		return true
-	}
-	switch {
-	case strings.HasPrefix(code, "dns."), strings.HasPrefix(code, "net."),
-		strings.HasPrefix(code, "tls."), strings.HasPrefix(code, "http."),
-		strings.HasPrefix(code, "detect."), strings.HasPrefix(code, "parse."),
-		strings.HasPrefix(code, "structure."), strings.HasPrefix(code, "resources."),
-		strings.HasPrefix(code, "probe."), strings.HasPrefix(code, "advance."),
-		strings.HasPrefix(code, "stability."), strings.HasPrefix(code, "drm."),
-		strings.HasPrefix(code, "scheme."), strings.HasPrefix(code, "container."),
-		strings.HasPrefix(code, "format."), strings.HasPrefix(code, "budget."),
-		strings.HasPrefix(code, "limit."), strings.HasPrefix(code, "source."),
-		strings.HasPrefix(code, "epg."), strings.HasPrefix(code, "media."):
-		return false
-	}
-	return true
 }

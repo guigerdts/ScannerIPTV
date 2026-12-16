@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -514,11 +515,65 @@ func TestInspectDASHRecordsSegmentResourceEvidence(t *testing.T) {
 	}
 }
 
+// Regresión GGA: inspect corría la detección sobre `head(data)` con un tope literal
+// de 4096 y dejaba sin efecto `limits.sniff_bytes`. Un master HLS cuyo primer
+// `#EXT-X-STREAM-INF` cae después del byte 4096 se clasificaba como lista plana
+// (`structure.nested_playlist`) y el canal quedaba format_error.
+func TestInspectHonorsConfiguredSniffForHLSMaster(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("#EXTM3U\n")
+	for i := 0; b.Len() < 6000; i++ {
+		b.WriteString("#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"pista")
+		b.WriteString(strconv.Itoa(i))
+		b.WriteString("\",URI=\"a")
+		b.WriteString(strconv.Itoa(i))
+		b.WriteString(".m3u8\"\n")
+	}
+	if b.Len() <= 4096 {
+		t.Fatalf("el fixture debe superar el tope literal de 4096: %d", b.Len())
+	}
+	b.WriteString("#EXT-X-STREAM-INF:BANDWIDTH=800000,AUDIO=\"aud\"\nv.m3u8\n")
+
+	base := "http://stub.test/master.m3u"
+	cfg := config.Default()
+	v := newValidator(cfg, mapFetcher{base: []byte(b.String())})
+
+	var ev []contract.Evidence
+	var warns []contract.Warning
+	cerr, _, _ := v.inspect(context.Background(), &contract.Channel{URL: base}, &ev, &warns, func() {})
+
+	for _, e := range ev {
+		if e.Code == "structure.nested_playlist" {
+			t.Fatalf("master HLS tratado como lista plana: %+v", ev)
+		}
+	}
+	master := false
+	for _, e := range ev {
+		if e.Code == "structure.hls_master" {
+			master = true
+		}
+	}
+	if !master {
+		t.Fatalf("no se detectó el master con el techo configurado: err=%v ev=%+v", cerr, ev)
+	}
+}
+
 // G-1: localGet ya no inventa un tope de 32 MiB; sin límite explícito falla cerrado.
 func TestLocalGetRejectsMissingLimit(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "a.bin")
 	if err := os.WriteFile(path, []byte("datos"), 0o600); err != nil {
 		t.Fatal(err)
+	}
+	// Regresión GGA: el tope se valida antes de abrir; si se abriera primero, el
+	// retorno temprano filtraría un descriptor por llamada.
+	before := openFDs(t)
+	for i := 0; i < 256; i++ {
+		if _, err := localGet(contract.FetchRequest{URL: path, MaxBytes: 0}); err == nil {
+			t.Fatal("localGet sin MaxBytes debe fallar")
+		}
+	}
+	if after := openFDs(t); after > before {
+		t.Fatalf("fuga de descriptores: %d → %d", before, after)
 	}
 	_, err := localGet(contract.FetchRequest{URL: path, MaxBytes: 0})
 	if err == nil {
@@ -537,4 +592,13 @@ func TestLocalGetRejectsMissingLimit(t *testing.T) {
 	if string(data) != "dat" {
 		t.Fatalf("lectura acotada = %q", data)
 	}
+}
+
+func openFDs(t *testing.T) int {
+	t.Helper()
+	entries, err := os.ReadDir("/proc/self/fd")
+	if err != nil {
+		t.Skipf("sin /proc/self/fd: %v", err)
+	}
+	return len(entries)
 }

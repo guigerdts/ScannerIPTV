@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"scanneriptv/internal/atomicfile"
@@ -46,17 +47,22 @@ type RunSettings struct {
 	PerHost     int
 	// DNSTimeout, ConnectTimeout y TLSTimeout son las fases de red (`transport.*`).
 	// Cero cae a RequestTimeout.
-	DNSTimeout          time.Duration
-	ConnectTimeout      time.Duration
-	TLSTimeout          time.Duration
-	RequestTimeout      time.Duration
-	ProviderTimeout     time.Duration
-	RunTimeout          time.Duration
-	MaxDocumentBytes    int64
-	MaxWireBytes        int64
-	MaxParserNodes      int
-	MaxReferences       int
-	MaxRedirects        int
+	DNSTimeout       time.Duration
+	ConnectTimeout   time.Duration
+	TLSTimeout       time.Duration
+	RequestTimeout   time.Duration
+	ProviderTimeout  time.Duration
+	RunTimeout       time.Duration
+	MaxDocumentBytes int64
+	MaxWireBytes     int64
+	MaxParserNodes   int
+	MaxReferences    int
+	MaxRedirects     int
+	// MinConfidence es el umbral de detección (`detect.min_confidence`). Cero usa el
+	// default del detector; el motor no fija un umbral propio.
+	MinConfidence float64
+	// SniffBytes es el techo de detección (`limits.sniff_bytes`).
+	SniffBytes          int
 	RetryMaxAttempts    int
 	Backoff             RetryBackoff
 	RobotsCacheTTL      time.Duration
@@ -83,11 +89,7 @@ type RunOptions struct {
 	// canales conservan la URL completa en memoria; el disco solo guarda la forma
 	// redactada. Es el punto de integración con el validador existente.
 	OnSource func(DiscoveredSource, []contract.Channel)
-	// SourceRights son declaraciones de condiciones de uso revisadas por el
-	// operador (A-D9), indexadas por huella de fuente, URL canónica, URL final o
-	// etiqueta redactada. Una fuente sin declaración queda en permission_unknown.
-	SourceRights map[string]contract.RightsRecord
-	Now          func() time.Time
+	Now      func() time.Time
 }
 
 // ProviderReport resume la participación de un proveedor en la corrida.
@@ -122,10 +124,13 @@ type CandidateReport struct {
 
 // DocumentReport describe un documento descargado y extraído.
 type DocumentReport struct {
-	URL        string              `json:"url"`
-	SHA256     string              `json:"sha256,omitempty"`
-	State      string              `json:"state"`
-	Kind       string              `json:"kind,omitempty"`
+	URL    string `json:"url"`
+	SHA256 string `json:"sha256,omitempty"`
+	State  string `json:"state"`
+	Kind   string `json:"kind,omitempty"`
+	// Document nombra el documento declarado cuando el formato no está soportado
+	// (por ejemplo "w3u"): el rechazo queda preciso en el reporte por fuente.
+	Document   string              `json:"document,omitempty"`
 	Code       string              `json:"code,omitempty"`
 	Class      contract.ErrorClass `json:"class,omitempty"`
 	References int                 `json:"references"`
@@ -133,13 +138,11 @@ type DocumentReport struct {
 	Truncated  bool                `json:"truncated,omitempty"`
 }
 
-// SourceReport describe una fuente de catálogo extraída. Rights registra las
-// condiciones de uso resueltas para la fuente (A-D9), ya redactadas (D6).
+// SourceReport describe una fuente de catálogo extraída.
 type SourceReport struct {
-	URL      string                `json:"url"`
-	Kind     string                `json:"kind,omitempty"`
-	Channels int                   `json:"channels"`
-	Rights   contract.RightsRecord `json:"rights"`
+	URL      string `json:"url"`
+	Kind     string `json:"kind,omitempty"`
+	Channels int    `json:"channels"`
 }
 
 // BudgetReport deja constancia de los límites efectivos usados en la corrida.
@@ -443,6 +446,11 @@ func Run(ctx context.Context, opt RunOptions) (RunReport, error) {
 	}
 
 	rep.Totals = totalsOf(rep)
+	// La cancelación antes de publicar no deja un informe a medias: el rename
+	// atómico es el punto de commit y una corrida cancelada no publica.
+	if err := runCtx.Err(); err != nil {
+		return rep, err
+	}
 	if err := writeReport(runDir, rep); err != nil {
 		return rep, err
 	}
@@ -463,7 +471,11 @@ func finishProvider(pr ProviderReport, failed bool) ProviderReport {
 
 func finishRun(state *runState, rep RunReport, cause error) (RunReport, error) {
 	rep.Totals = totalsOf(rep)
-	_ = writeReport(state.runDir, rep)
+	// Una cancelación o plazo no publica: no hay punto de commit y el llamador
+	// reporta cancelación. Los demás fallos sí conservan el informe parcial.
+	if !errors.Is(cause, context.Canceled) && !errors.Is(cause, context.DeadlineExceeded) {
+		_ = writeReport(state.runDir, rep)
+	}
 	return rep, cause
 }
 
@@ -712,10 +724,6 @@ func (s *runState) expandRepository(ctx context.Context, p Provider, cand Candid
 	return true, nil
 }
 
-// enqueue registra la tarea en la frontier y la agrega a la cola en memoria. La
-// frontier no persiste URLs completas (D6), así que la asociación task_id → URL vive
-// solo en esta corrida; --resume reconsulta los proveedores y salta las tareas que ya
-// alcanzaron un estado terminal.
 // reject registra una referencia descartada con su motivo tipado (06 §4) y la cuenta
 // en el informe. Un descarte nunca es silencioso: el journal conserva la URL redactada
 // y el código estable de la causa.
@@ -777,6 +785,10 @@ func (s *runState) noteCandidate(cand Candidate, query QueryID, evidence map[str
 	}
 }
 
+// enqueue registra la tarea en la frontier y la agrega a la cola en memoria. La
+// frontier no persiste URLs completas (D6), así que la asociación task_id → URL vive
+// solo en esta corrida; --resume reconsulta los proveedores y salta las tareas que ya
+// alcanzaron un estado terminal.
 func (s *runState) enqueue(canonical string, depth int, provider ProviderID, query QueryID, host string) error {
 	rec, err := s.frontier.Enqueue(canonical, depth)
 	if err != nil {
@@ -818,7 +830,7 @@ func (s *runState) schemeAllowed(canonical string) bool {
 		return true
 	}
 	scheme := ""
-	if i := indexOf(canonical, "://"); i > 0 {
+	if i := strings.Index(canonical, "://"); i > 0 {
 		scheme = canonical[:i]
 	}
 	for _, a := range s.opt.Settings.AllowedSchemes {
@@ -827,15 +839,6 @@ func (s *runState) schemeAllowed(canonical string) bool {
 		}
 	}
 	return false
-}
-
-func indexOf(s, sub string) int {
-	for i := 0; i+len(sub) <= len(s); i++ {
-		if s[i:i+len(sub)] == sub {
-			return i
-		}
-	}
-	return -1
 }
 
 // drain ejecuta el BFS: consume la cola en orden FIFO determinista hasta vaciarla o
@@ -908,7 +911,7 @@ func (s *runState) fetch(ctx context.Context, item queueItem) error {
 		// Cancelación o plazo: la tarea queda pendiente para una reanudación.
 		return nil
 	case res.State == CrawlRetryWait:
-		if item.attempts > 0 {
+		if retriesExhausted(item.attempts, s.opt.Settings.RetryMaxAttempts) {
 			return s.failPermanent(item, res.Reason)
 		}
 		item.attempts++
@@ -938,6 +941,8 @@ func (s *runState) consumeDocument(item queueItem, res CrawlResult) error {
 		MaxDocumentBytes: s.opt.Settings.MaxDocumentBytes,
 		MaxReferences:    s.opt.Settings.MaxReferences,
 		MaxNodes:         s.opt.Settings.MaxParserNodes,
+		MinConfidence:    s.opt.Settings.MinConfidence,
+		SniffBytes:       s.opt.Settings.SniffBytes,
 	})
 	if _, err := s.frontier.Append(item.taskID, EvLogExtracted, TaskData{
 		Reason: ext.Code, Fingerprint: doc.SHA256, Redacted: contract.Redact(doc.FinalURL),
@@ -954,6 +959,7 @@ func (s *runState) consumeDocument(item queueItem, res CrawlResult) error {
 		SHA256:     doc.SHA256,
 		State:      string(ext.State),
 		Kind:       ext.Kind.String(),
+		Document:   reportDocument(ext),
 		Code:       ext.Code,
 		Class:      ext.Class,
 		References: len(ext.References),
@@ -1040,14 +1046,18 @@ func (s *runState) emitSource(item queueItem, doc *Document, ext ExtractionResul
 		ProviderID: string(item.provider),
 		QueryID:    string(item.query),
 	}
-	decl := resolveSourceRights(s.opt.SourceRights, src.SourceID, item.canonical, doc.FinalURL, src.Label)
-	src.Rights = contract.ResolveRights(decl, src.Label, contract.SourceDiscovered)
+	evidence := map[string]string{"source_kind": ext.Kind.String()}
+	if src.ProviderID != "" {
+		evidence["source_provider"] = src.ProviderID
+	}
+	if src.QueryID != "" {
+		evidence["source_query"] = src.QueryID
+	}
 	s.channels += len(chans)
 	s.rep.Sources = append(s.rep.Sources, SourceReport{
 		URL:      contract.Redact(item.canonical),
 		Kind:     ext.Kind.String(),
 		Channels: len(chans),
-		Rights:   src.Rights.Redacted(),
 	})
 	s.seq++
 	if rec, err := NewRecord(RecordInput{
@@ -1057,7 +1067,7 @@ func (s *runState) emitSource(item queueItem, doc *Document, ext ExtractionResul
 		Depth:       item.depth,
 		RawURL:      doc.FinalURL,
 		Verdict:     VerdictKept,
-		Evidence:    rightsEvidence(src.Rights),
+		Evidence:    evidence,
 		RunID:       s.rep.RunID,
 		Now:         s.now(),
 	}); err == nil {
@@ -1091,6 +1101,16 @@ func (s *runState) rearm(item queueItem, reason string) error {
 	}
 	_, err := s.frontier.Append(item.taskID, EvLogRetryReady, TaskData{Attempts: item.attempts})
 	return err
+}
+
+// retriesExhausted informa si un elemento que falló de forma reintentable ya
+// consumió su presupuesto. attempts cuenta los reintentos ya hechos; maxAttempts es
+// el total de intentos permitido (config `retry.max_attempts`), nunca un valor fijo.
+func retriesExhausted(attempts, maxAttempts int) bool {
+	if maxAttempts < 1 {
+		maxAttempts = 1
+	}
+	return attempts >= maxAttempts-1
 }
 
 func (s *runState) failPermanent(item queueItem, reason string) error {
@@ -1151,4 +1171,14 @@ type sliceWriter struct{ buf *[]byte }
 func (s *sliceWriter) Write(p []byte) (int, error) {
 	*s.buf = append(*s.buf, p...)
 	return len(p), nil
+}
+
+// reportDocument expone el documento declarado solo cuando aporta precisión al
+// rechazo: un formato no soportado se nombra ("w3u"), mientras los documentos ya
+// descritos por Kind no duplican la etiqueta.
+func reportDocument(ext ExtractionResult) string {
+	if ext.State != ExtractUnsupportedFormat {
+		return ""
+	}
+	return ext.Document
 }

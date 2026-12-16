@@ -21,6 +21,10 @@ import (
 // State es el resultado de una fuente como unidad (doc 03 §2.1).
 type State string
 
+// DefaultLocalMaxBytes es el techo defensivo al leer una fuente local cuando el
+// llamador no fija uno. La ruta de producción siempre pasa el límite configurado.
+const DefaultLocalMaxBytes int64 = 8 << 20
+
 const (
 	StateOK         State = "ok"
 	StateTruncated  State = "truncated"
@@ -30,14 +34,11 @@ const (
 	StateEmpty      State = "empty"
 )
 
-// Input describe una fuente pedida por el usuario. Rights permite al operador
-// declarar las condiciones de uso de la fuente (A-D9); sin declaración, una fuente
-// manual queda en not_applicable y una descubierta en permission_unknown.
+// Input describe una fuente pedida por el usuario.
 type Input struct {
 	Ref     string // ruta local o URL
 	Xtream  *xtream.Credentials
 	Headers contract.HTTPHeaders
-	Rights  contract.RightsRecord
 }
 
 // Result es el contrato de resultado por fuente.
@@ -47,7 +48,6 @@ type Result struct {
 	Exportable int
 	State      State
 	Channels   []contract.Channel
-	Rights     contract.RightsRecord
 	Err        *contract.Error
 }
 
@@ -58,13 +58,14 @@ type Settings struct {
 	MaxBytes      int64
 	MaxEntries    int
 	AllowLocalDir bool
+	// SniffBytes es el techo de detección (`limits.sniff_bytes`). Cero usa el
+	// default documentado del detector.
+	SniffBytes int
 }
 
-// Load procesa una fuente completa y resuelve sus condiciones de uso (A-D9).
+// Load procesa una fuente completa.
 func Load(ctx context.Context, s Settings, in Input) Result {
-	res := load(ctx, s, in)
-	res.Rights = contract.ResolveRights(in.Rights, res.ID.Label, res.ID.Kind)
-	return res
+	return load(ctx, s, in)
 }
 
 func load(ctx context.Context, s Settings, in Input) Result {
@@ -157,9 +158,9 @@ func loadURL(ctx context.Context, s Settings, in Input, id contract.SourceID, re
 func decode(ctx context.Context, s Settings, data []byte, hdr map[string][]string, raw, base string, id contract.SourceID, res Result) Result {
 	d := s.Detector
 	if d == nil {
-		d = detect.New(0)
+		d = detect.NewWithSniff(0, s.SniffBytes)
 	}
-	det := d.Detect(headOf(data), hdr, base)
+	det := d.Detect(data, hdr, base)
 	if det.Kind == contract.KindXMLTV {
 		// XMLTV es guía auxiliar, nunca una lista de canales.
 		if _, err := epg.Parse(strings.NewReader(string(data)), s.MaxEntries); err != nil {
@@ -173,7 +174,7 @@ func decode(ctx context.Context, s Settings, data []byte, hdr map[string][]strin
 	if det.Kind == contract.KindUnknown {
 		if w3u.Detect(data) || evidenceHas(det.Evidence, "w3u") {
 			res.Err = apperr.New(contract.ClassUnsupported, "source", "w3u.unsupported", false,
-				"W3U es un requisito pendiente sin especificación verificable")
+				"W3U es un formato no soportado: no hay especificación verificable ni adaptador implementado")
 			res.State = StateFormatErr
 			return res
 		}
@@ -271,13 +272,6 @@ func loadXtream(ctx context.Context, s Settings, in Input) Result {
 	return res
 }
 
-func headOf(data []byte) []byte {
-	if len(data) > 4096 {
-		return data[:4096]
-	}
-	return data
-}
-
 func evidenceHas(ev []string, needle string) bool {
 	for _, e := range ev {
 		if strings.Contains(strings.ToLower(e), needle) {
@@ -326,7 +320,9 @@ func readLocal(path string, maxBytes int64) ([]byte, bool, error) {
 	}
 	defer f.Close()
 	if maxBytes <= 0 {
-		maxBytes = 8 << 20
+		// Default defensivo del lector local; la ruta de producción siempre pasa
+		// config.limits. ManifestBytes.
+		maxBytes = DefaultLocalMaxBytes
 	}
 	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
 	if err != nil {

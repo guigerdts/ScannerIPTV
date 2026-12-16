@@ -228,28 +228,3 @@ func TestSourceIDRedactsURL(t *testing.T) {
 		t.Fatal("falta digest")
 	}
 }
-
-func TestLoadResolvesRightsBySourceKind(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "lista.m3u")
-	if err := os.WriteFile(path, []byte("#EXTM3U\n#EXTINF:-1,A\nhttp://h.test/a.ts\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	// Entrada manual sin declaración conserva el modo manual.
-	res := Load(context.Background(), settings(nil), Input{Ref: path})
-	if res.Rights.State != contract.RightsNotApplicable || !res.Rights.AllowsRedistribution() {
-		t.Fatalf("manual sin declaración = %#v", res.Rights)
-	}
-	// Declaración explícita restringida se conserva y bloquea la exportación.
-	restricted := contract.RightsRecord{State: contract.RightsRestricted, Restrictions: []string{"solo uso personal"}}
-	res = Load(context.Background(), settings(nil), Input{Ref: path, Rights: restricted})
-	if res.Rights.State != contract.RightsRestricted || res.Rights.AllowsRedistribution() {
-		t.Fatalf("manual restringida = %#v", res.Rights)
-	}
-	// Declaración inválida no se convierte en permiso.
-	bad := contract.RightsRecord{State: contract.RightsAuthorized}
-	res = Load(context.Background(), settings(nil), Input{Ref: path, Rights: bad})
-	if res.Rights.State != contract.RightsPermissionUnknown || res.Rights.AllowsRedistribution() {
-		t.Fatalf("declaración inválida = %#v", res.Rights)
-	}
-}

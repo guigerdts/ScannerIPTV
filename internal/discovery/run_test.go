@@ -2,6 +2,7 @@ package discovery
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -126,6 +127,74 @@ func TestRunCrawlsSeedsAndPersistsRedactedState(t *testing.T) {
 		}
 		if strings.Contains(string(data), token) {
 			t.Errorf("%s filtra el token: %s", name, data)
+		}
+	}
+}
+
+// Regresión GGA: una cancelación antes del rename atómico no publica report.json;
+// el punto de commit es el rename y una corrida cancelada no deja informe a medias.
+func TestRunCancellationBeforePublishLeavesNoReport(t *testing.T) {
+	hit := make(chan struct{}, 1)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/robots.txt", func(w http.ResponseWriter, _ *http.Request) { http.NotFound(w, nil) })
+	mux.HandleFunc("/list.m3u", func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case hit <- struct{}{}:
+		default:
+		}
+		<-r.Context().Done()
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	crawl := testCrawler(loopbackFetcher(2*time.Second, 2, nil), CrawlerOptions{})
+	p := &stubRepoProvider{id: "github", status: StatusEnabled, cands: []Candidate{
+		{URL: srv.URL + "/list.m3u", Title: "lista", Provider: "github", QueryID: "q1:test"},
+	}}
+	dir := t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		<-hit
+		cancel()
+	}()
+
+	_, err := Run(ctx, RunOptions{
+		Settings:  testRunSettings(),
+		Providers: []Provider{p},
+		Seeds:     []string{"iptv"},
+		Crawler:   crawl,
+		StateDir:  dir,
+		RunID:     "run-cancel",
+		Now:       fixedNow,
+	})
+	if err == nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("error = %v, quiero context.Canceled", err)
+	}
+	runDir := filepath.Join(dir, "run-cancel")
+	if _, statErr := os.Stat(filepath.Join(runDir, "report.json")); !os.IsNotExist(statErr) {
+		t.Fatalf("una corrida cancelada no debe publicar report.json (stat: %v)", statErr)
+	}
+}
+
+// Regresión GGA: el presupuesto de reintentos viene de la configuración; con un
+// único intento no hay re-arme y con N intentos se permiten N-1 reintentos.
+func TestRetriesExhaustedHonorsConfiguredBudget(t *testing.T) {
+	cases := []struct {
+		attempts, max int
+		want          bool
+	}{
+		{0, 1, true},
+		{0, 2, false},
+		{1, 2, true},
+		{1, 3, false},
+		{2, 3, true},
+		{0, 0, true}, // presupuesto inválido cae a un intento
+		{-1, 2, false},
+	}
+	for _, tc := range cases {
+		if got := retriesExhausted(tc.attempts, tc.max); got != tc.want {
+			t.Errorf("retriesExhausted(%d, %d) = %v, quiero %v", tc.attempts, tc.max, got, tc.want)
 		}
 	}
 }
@@ -696,12 +765,20 @@ func TestRunRepositoryContentSelectionDiscardsFalsePositives(t *testing.T) {
 	if d := docs["/w3u.json"]; d.State != string(ExtractUnsupportedFormat) || d.Code != "unsupported_format" {
 		t.Errorf("W3U debe quedar como formato no soportado: %#v", d)
 	}
+	// Regresión GGA: el reporte por fuente conserva el documento declarado, para que
+	// el rechazo nombre el formato con precisión en lugar de un «no soportado» genérico.
+	if d := docs["/w3u.json"]; d.Document != "w3u" {
+		t.Errorf("W3U debe nombrar el documento en el reporte: %#v", d)
+	}
+	if d := docs["/datos.json"]; d.Document != "" {
+		t.Errorf("un catálogo JSON genérico no debe nombrarse w3u: %#v", d)
+	}
 }
 
-// TestRunRightsAreFailClosedAndTraceable cubre A-D9 en el descubrimiento: sin
-// declaración del operador la fuente queda en permission_unknown; con una licencia
-// declarada válida se registra en el informe y en la procedencia, redactada (D6).
-func TestRunRightsAreFailClosedAndTraceable(t *testing.T) {
+// TestRunProvenanceWithoutRightsIsTraceable verifica que la fuente descubierta
+// conserva procedencia útil (tipo, proveedor, consulta) sin transportar derechos:
+// la exportación la decide D5/L5 y la responsabilidad legal es del usuario.
+func TestRunProvenanceWithoutRightsIsTraceable(t *testing.T) {
 	const token = "SECRET-RIGHTS"
 	mux := http.NewServeMux()
 	mux.HandleFunc("/robots.txt", func(w http.ResponseWriter, _ *http.Request) { http.NotFound(w, nil) })
@@ -713,83 +790,48 @@ func TestRunRightsAreFailClosedAndTraceable(t *testing.T) {
 	defer srv.Close()
 	sourceURL := srv.URL + "/list.m3u?token=" + token
 
-	runOnce := func(dir string, rights map[string]contract.RightsRecord) RunReport {
-		t.Helper()
-		crawl := testCrawler(loopbackFetcher(2*time.Second, 2, nil), CrawlerOptions{})
-		p := &stubRepoProvider{id: "github", status: StatusEnabled, cands: []Candidate{
-			{URL: sourceURL, Title: "lista", Provider: "github", QueryID: "q1:test"},
-		}}
-		rep, err := Run(context.Background(), RunOptions{
-			Settings:     testRunSettings(),
-			Providers:    []Provider{p},
-			Seeds:        []string{"iptv"},
-			Crawler:      crawl,
-			StateDir:     dir,
-			RunID:        "run-rights",
-			SourceRights: rights,
-			Now:          fixedNow,
-		})
-		if err != nil {
-			t.Fatalf("Run: %v", err)
-		}
-		if len(rep.Sources) != 1 {
-			t.Fatalf("fuentes: %#v", rep.Sources)
-		}
-		return rep
+	dir := t.TempDir()
+	crawl := testCrawler(loopbackFetcher(2*time.Second, 2, nil), CrawlerOptions{})
+	p := &stubRepoProvider{id: "github", status: StatusEnabled, cands: []Candidate{
+		{URL: sourceURL, Title: "lista", Provider: "github", QueryID: "q1:test"},
+	}}
+	rep, err := Run(context.Background(), RunOptions{
+		Settings:  testRunSettings(),
+		Providers: []Provider{p},
+		Seeds:     []string{"iptv"},
+		Crawler:   crawl,
+		StateDir:  dir,
+		RunID:     "run-provenance",
+		Now:       fixedNow,
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
 	}
-
-	// Sin declaración: permission_unknown y evidencia persistida sin secretos.
-	dirDefault := t.TempDir()
-	rep := runOnce(dirDefault, nil)
-	if got := rep.Sources[0].Rights.State; got != contract.RightsPermissionUnknown {
-		t.Fatalf("estado por defecto = %q", got)
+	if len(rep.Sources) != 1 {
+		t.Fatalf("fuentes: %#v", rep.Sources)
 	}
-	if rep.Sources[0].Rights.AllowsRedistribution() {
-		t.Fatal("permission_unknown no permite redistribución")
+	if rep.Sources[0].Kind == "" || rep.Sources[0].URL == "" {
+		t.Fatalf("procedencia incompleta: %#v", rep.Sources[0])
 	}
-	prov, err := os.ReadFile(filepath.Join(dirDefault, "run-rights", "provenance.jsonl"))
+	prov, err := os.ReadFile(filepath.Join(dir, "run-provenance", "provenance.jsonl"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(prov), "rights_state") || !strings.Contains(string(prov), "permission_unknown") {
-		t.Fatalf("procedencia sin trazabilidad de derechos: %s", prov)
+	text := string(prov)
+	if !strings.Contains(text, "source_kind") || !strings.Contains(text, "source_provider") {
+		t.Fatalf("procedencia sin trazabilidad propia: %s", text)
 	}
-	if strings.Contains(string(prov), token) {
-		t.Fatalf("procedencia filtra el token: %s", prov)
+	if strings.Contains(text, "rights_state") {
+		t.Fatalf("la procedencia no debe transportar derechos: %s", text)
 	}
-
-	// Declaración completa por URL canónica: se conserva y se redacta la evidencia.
-	dirDecl := t.TempDir()
-	decl := contract.RightsRecord{
-		State:        contract.RightsLicenseDeclared,
-		License:      "CC-BY-4.0",
-		Evidence:     []string{"https://lic.test/terminos?token=" + token},
-		Date:         "2026-12-15",
-		Scope:        "redistribución del M3U",
-		Restrictions: []string{"sin uso comercial"},
+	if strings.Contains(text, token) {
+		t.Fatalf("procedencia filtra el token: %s", text)
 	}
-	rep = runOnce(dirDecl, map[string]contract.RightsRecord{sourceURL: decl})
-	got := rep.Sources[0].Rights
-	if got.State != contract.RightsLicenseDeclared || !got.AllowsRedistribution() {
-		t.Fatalf("derechos declarados = %#v", got)
-	}
-	if got.License != "CC-BY-4.0" || got.Date != "2026-12-15" || got.Scope != "redistribución del M3U" {
-		t.Fatalf("trazabilidad incompleta: %#v", got)
-	}
-	if len(got.Evidence) != 1 || strings.Contains(got.Evidence[0], token) {
-		t.Fatalf("evidencia sin redactar: %#v", got.Evidence)
-	}
-	if len(got.Restrictions) != 1 || got.Restrictions[0] != "sin uso comercial" {
-		t.Fatalf("restricciones = %#v", got.Restrictions)
-	}
-	reportJSON, err := os.ReadFile(filepath.Join(dirDecl, "run-rights", "report.json"))
+	reportJSON, err := os.ReadFile(filepath.Join(dir, "run-provenance", "report.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(string(reportJSON), token) {
 		t.Fatalf("report.json filtra el token: %s", reportJSON)
-	}
-	if !strings.Contains(string(reportJSON), "license_declared") {
-		t.Fatalf("report.json sin estado de derechos: %s", reportJSON)
 	}
 }

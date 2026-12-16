@@ -25,10 +25,6 @@ type DiscoveredSource struct {
 	ProviderID string
 	QueryID    string
 	Lineage    []ReferenceEdge // caminos que justifican la fuente (I-D2)
-	// Rights son las condiciones de uso resueltas para la fuente (A-D9). Sin
-	// declaración del operador quedan en permission_unknown: la disponibilidad
-	// pública no se interpreta como permiso de redistribución.
-	Rights contract.RightsRecord
 }
 
 // DiscoveredSourceID es el `SourceID` con el que el run registra una fuente hallada:
@@ -84,7 +80,7 @@ func Ingest(ctx context.Context, src DiscoveredSource, chans []IPTVChannel) ([]s
 				"canal sin referencia")
 		}
 		chans[i].Source = DiscoveredSourceID(ref)
-		inputs = append(inputs, source.Input{Ref: ref, Headers: chans[i].HTTP, Rights: src.Rights})
+		inputs = append(inputs, source.Input{Ref: ref, Headers: chans[i].HTTP})
 	}
 	return inputs, nil
 }

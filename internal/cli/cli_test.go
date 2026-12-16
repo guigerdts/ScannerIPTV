@@ -149,3 +149,11 @@ func TestXtreamPasswordNeverLeaks(t *testing.T) {
 		}
 	}
 }
+
+func TestUsageIncludesResponsibilityNotice(t *testing.T) {
+	var b strings.Builder
+	usage(&b)
+	if !strings.Contains(b.String(), NoticeResponsibility) {
+		t.Fatalf("la ayuda debe incluir la advertencia oficial:\n%s", b.String())
+	}
+}

@@ -1,11 +1,15 @@
 package discovery
 
 import (
+	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"scanneriptv/internal/contract"
+	"scanneriptv/internal/source"
 )
 
 // T-EXT-01: una lista M3U se parsea con el parser existente y las URLs relativas
@@ -353,6 +357,98 @@ func TestExtractDropsForeignSchemes(t *testing.T) {
 	if res2.Document != "html" {
 		t.Fatalf("documento = %q", res2.Document)
 	}
+}
+
+// Regresión GGA: «host:puerto/ruta» es una ruta relativa, no un esquema ajeno; se
+// resuelve contra la base en lugar de descartarse.
+// Regresión GGA: el techo de detección es `limits.sniff_bytes`, no un 16 KiB fijo.
+// Un documento cuya firma cae más allá del techo configurado no es una lista.
+func TestExtractSniffBytesComesFromSettings(t *testing.T) {
+	body := make([]byte, 96)
+	for i := range body {
+		body[i] = ' '
+	}
+	copy(body[64:], "#EXTM3U\n#EXTINF:-1,A\nhttp://h/a.m3u\n")
+
+	narrow := Extract(ExtractionInput{Body: body, ContentType: "text/plain", SniffBytes: 32})
+	if narrow.Kind == contract.KindPlaylistM3U || len(narrow.References) != 0 {
+		t.Fatalf("con techo 32 no debe ver la firma: %+v", narrow)
+	}
+	wide := Extract(ExtractionInput{Body: body, ContentType: "text/plain", SniffBytes: len(body)})
+	if wide.Kind != contract.KindPlaylistM3U {
+		t.Fatalf("con techo suficiente debe detectar la lista: %q %+v", wide.Kind, wide.Warnings)
+	}
+}
+
+func TestExtractKeepsHostPortReferences(t *testing.T) {
+	body := `<html><body>
+<a href="example.com:8080/live.m3u">a</a>
+<a href="127.0.0.1:9000/b.m3u">b</a>
+</body></html>`
+	res := Extract(ExtractionInput{Body: []byte(body), ContentType: "text/html", BaseURL: "http://a.example/dir/x.html"})
+	if res.Dropped != 0 {
+		t.Fatalf("descartadas = %d: %+v", res.Dropped, res.References)
+	}
+	got := map[string]bool{}
+	for _, r := range res.References {
+		got[r.URL] = true
+	}
+	for _, want := range []string{
+		"http://a.example/dir/example.com:8080/live.m3u",
+		"http://a.example/dir/127.0.0.1:9000/b.m3u",
+	} {
+		if !got[want] {
+			t.Fatalf("falta referencia resuelta %q: %+v", want, res.References)
+		}
+	}
+}
+
+// Regresión GGA: un catálogo JSON genérico no es W3U; sólo la firma declarada w3u
+// se nombra como formato no soportado, y el mismo documento recibe la misma clase
+// en descubrimiento y en validación de fuentes.
+func TestExtractJSONCatalogIsNotW3U(t *testing.T) {
+	generic := `{"channels":[{"name":"a","url":"http://h/1"}]}`
+	res := Extract(ExtractionInput{Body: []byte(generic), ContentType: "application/json"})
+	if res.Document == "w3u" || hasWarning(res.Warnings, "extract.w3u_unsupported") {
+		t.Fatalf("catálogo JSON genérico confundido con W3U: %+v", res)
+	}
+	if res.State != ExtractParseError {
+		t.Fatalf("estado = %q", res.State)
+	}
+
+	w3uDoc := `{"W3U":{"channels":[]}}`
+	ext := Extract(ExtractionInput{Body: []byte(w3uDoc), ContentType: "application/json"})
+	if ext.State != ExtractUnsupportedFormat || ext.Document != "w3u" {
+		t.Fatalf("W3U mal clasificado en extracción: %+v", ext)
+	}
+	src := source.Load(context.Background(), source.Settings{}, source.Input{Ref: mustLocalFile(t, w3uDoc)})
+	if src.Err == nil || src.Err.Class != contract.ClassUnsupported {
+		t.Fatalf("la misma clase es obligatoria en validación: %#v", src.Err)
+	}
+	if ext.Class != contract.ClassUnsupported {
+		t.Fatalf("clase de extracción = %q", ext.Class)
+	}
+}
+
+// Regresión GGA: el techo del documento manda aunque sea menor que el cuerpo.
+func TestDecodeHTMLRespectsTighterLimit(t *testing.T) {
+	body := []byte(strings.Repeat("a", 100))
+	decoded, _, _, err := decodeHTML(body, "text/html; charset=utf-8", 10)
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(decoded) > 10 {
+		t.Fatalf("decodeHTML devolvió %d bytes con techo 10", len(decoded))
+	}
+}
+
+func mustLocalFile(t *testing.T, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "doc.json")
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
 
 func hasWarning(list []string, want string) bool {

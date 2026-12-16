@@ -15,10 +15,67 @@ type fakeClock struct{ t time.Time }
 
 func (f fakeClock) Now() time.Time { return f.t }
 
+// Regresión GGA (D6): run.json nunca guarda la configuración en claro; las claves
+// sensibles y las URLs con credenciales se redactan y el resto se conserva.
+func TestRunJSONRedactsConfig(t *testing.T) {
+	base := t.TempDir()
+	cfg := struct {
+		Xtream struct {
+			Host     string `json:"host"`
+			Password string `json:"password"`
+		} `json:"xtream"`
+		AuthToken string `json:"auth_token"`
+		Rtsp      string `json:"rtsp"`
+		Seed      string `json:"seed"`
+	}{}
+	cfg.Xtream.Host = "http://u:p@portal.test:8080/get.php?username=alice&password=p@h"
+	cfg.Xtream.Password = "p@h"
+	cfg.AuthToken = "token-de-sesion"
+	// Esquema no HTTP con credenciales: debe redactarse, no persistirse verbatim.
+	cfg.Rtsp = "rtsp://u:p@cam.test/live?token=abc"
+	cfg.Seed = "consulta publica de prueba"
+
+	j, err := New(base, RunInfo{Version: "test", Config: cfg}, false, fakeClock{t: time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC)})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if err := j.Close(0); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(j.Dir(), "run.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(data)
+	for _, secret := range []string{"p@h", "token-de-sesion", "username=alice", "cam.test", "token=abc"} {
+		if strings.Contains(got, secret) {
+			t.Fatalf("run.json filtra %q: %s", secret, got)
+		}
+	}
+	if !strings.Contains(got, "consulta publica de prueba") {
+		t.Fatalf("run.json debe conservar la configuración no sensible: %s", got)
+	}
+
+	// Regresión GGA: el journal usa el mismo criterio de permisos que la corrida de
+	// descubrimiento (0700/0600); las huellas no quedan legibles para terceros.
+	if info, err := os.Stat(j.Dir()); err != nil || info.Mode().Perm() != 0o700 {
+		t.Fatalf("directorio del journal: %v %v", info, err)
+	}
+	for _, name := range []string{"events.jsonl", "run.json"} {
+		info, err := os.Stat(filepath.Join(j.Dir(), name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != 0o600 {
+			t.Errorf("%s: permisos %o", name, info.Mode().Perm())
+		}
+	}
+}
+
 func TestVerdictRedactsAndSummarizes(t *testing.T) {
 	base := t.TempDir()
 	clk := fakeClock{t: time.Date(2026, 12, 13, 20, 0, 0, 0, time.UTC)}
-	j, err := New(base, RunInfo{Version: "test", Command: []string{"iptvscan", "scan", "http://u:p@h/x?token=abc"}}, 5, true, clk)
+	j, err := New(base, RunInfo{Version: "test", Command: []string{"iptvscan", "scan", "http://u:p@h/x?token=abc"}}, true, clk)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -95,7 +152,7 @@ func TestRotationKeepsNewest(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	j, err := New(base, RunInfo{Version: "test"}, 2, false, fakeClock{t: time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC)})
+	j, err := New(base, RunInfo{Version: "test"}, false, fakeClock{t: time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC)})
 	if err != nil {
 		t.Fatal(err)
 	}

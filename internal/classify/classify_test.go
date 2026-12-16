@@ -138,29 +138,29 @@ func TestNonRetryableHTTPIsFormat(t *testing.T) {
 	}
 }
 
-func TestExportWithRightsIsIndependentAxis(t *testing.T) {
+func TestExportDependsOnlyOnD5(t *testing.T) {
 	p := New(Options{IncludeWarnings: true})
-	if !p.ExportWithRights(contract.StateFunctional, contract.RightsRecord{State: contract.RightsNotApplicable}) {
-		t.Fatal("D5 funcional + manual debe exportarse")
+	if !p.Export(contract.StateFunctional) {
+		t.Fatal("D5 funcional debe exportarse")
 	}
-	for _, st := range []contract.RightsState{
-		contract.RightsPermissionUnknown,
-		contract.RightsRestricted,
-		contract.RightsProhibited,
+	if !p.Export(contract.StateFunctionalWithWarnings) {
+		t.Fatal("funcional con advertencias + include-warnings debe exportarse")
+	}
+	for _, st := range []contract.State{
+		contract.StateUnstable, contract.StateUnavailable, contract.StateAuthError,
+		contract.StateFormatError, contract.StateNetworkError,
+		contract.StateIncompatible, contract.StateIndeterminate,
 	} {
-		if p.ExportWithRights(contract.StateFunctional, contract.RightsRecord{State: st}) {
-			t.Errorf("%s no puede exportarse aunque el canal sea funcional", st)
+		if p.Export(st) {
+			t.Errorf("%s no se exporta: D5 es la única compuerta", st)
 		}
 	}
-	// El estado técnico no se altera por derechos: D5 sigue decidiendo capacidad.
-	if p.ExportWithRights(contract.StateUnavailable, contract.RightsRecord{State: contract.RightsNotApplicable}) {
-		t.Fatal("un canal no funcional no se exporta aunque tenga permiso")
+	// --strict anula la exportación de advertencias: D5 vuelve a solo FUNCIONAL.
+	strict := New(Options{IncludeWarnings: true, Strict: true})
+	if strict.Export(contract.StateFunctionalWithWarnings) {
+		t.Fatal("--strict no debe exportar advertencias")
 	}
-	decl := contract.RightsRecord{
-		State: contract.RightsLicenseDeclared, License: "CC-BY-4.0",
-		Evidence: []string{"doc"}, Date: "2026-12-15", Scope: "M3U",
-	}
-	if !p.ExportWithRights(contract.StateFunctionalWithWarnings, decl) {
-		t.Fatal("licencia declarada + include-warnings debe exportarse")
+	if !strict.Export(contract.StateFunctional) {
+		t.Fatal("--strict conserva FUNCIONAL")
 	}
 }

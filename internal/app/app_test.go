@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -54,6 +56,57 @@ func testConfig(t *testing.T) config.Config {
 	cfg.Validation.AdvanceMinMedia = config.Duration(time.Second)
 	cfg.Validation.StabilityWindow = config.Duration(3 * time.Second)
 	return cfg
+}
+
+// Regresión GGA: el error de parseo de la guía EPG ya no se silencia en silencio.
+// Antes se descartaba (`guide, _ = epg.Parse`), la guía quedaba «dada» y todos los
+// canales recibían `meta.no_epg_match` como si el XMLTV fuera válido y sin coincidencias.
+func TestRunReportsUnreadableEPGAndDoesNotFakeMissingMatches(t *testing.T) {
+	dir := t.TempDir()
+	list := filepath.Join(dir, "lista.m3u")
+	if err := os.WriteFile(list, []byte("#EXTM3U\n#EXTINF:-1,Canal\nhttp://127.0.0.1:1/a.ts\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	badGuide := filepath.Join(dir, "guia.xml")
+	if err := os.WriteFile(badGuide, []byte("<tv><programme"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := testConfig(t)
+	runs := filepath.Join(dir, "runs")
+	cfg.Journal.Dir = runs
+	var stderr strings.Builder
+	code, rep := Run(context.Background(), Options{
+		Config:  cfg,
+		Inputs:  []source.Input{{Ref: list}, {Ref: "epg:" + badGuide}},
+		Output:  filepath.Join(dir, "out.m3u"),
+		Version: "test", Stderr: &stderr,
+	})
+	// El canal de prueba no es alcanzable, así que la corrida sale con 1 (sin
+	// exportables). Lo que se prueba aquí es el informe del EPG y su efecto.
+	if code == 3 || rep.Cancelled {
+		t.Fatalf("no debía cancelarse: exit %d, stderr:\n%s", code, stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "guía EPG ilegible") {
+		t.Fatalf("el parseo fallido debe informarse: %q", stderr.String())
+	}
+	// La advertencia de EPG depende de una guía legible: sin ella no se inventa
+	// `meta.no_epg_match` para todos los canales.
+	var events strings.Builder
+	werr := filepath.Walk(runs, func(p string, info os.FileInfo, werr error) error {
+		if werr != nil || info.IsDir() || info.Name() != "events.jsonl" {
+			return werr
+		}
+		data, rerr := os.ReadFile(p)
+		events.Write(data)
+		return rerr
+	})
+	if werr != nil {
+		t.Fatalf("journal: %v", werr)
+	}
+	if strings.Contains(events.String(), "meta.no_epg_match") {
+		t.Fatalf("una guía ilegible no debe marcar EPG ausente: %s", events.String())
+	}
 }
 
 func TestRunPublishesFunctionalAndClassifiesFailures(t *testing.T) {
@@ -364,5 +417,29 @@ func TestRunCountsDuplicateURLCWarning(t *testing.T) {
 	// añade exactamente una meta.duplicate_url.
 	if two.Warnings != 2*one.Warnings+1 {
 		t.Fatalf("advertencias: 1 entrada=%d, 2 entradas=%d; se esperaba %d", one.Warnings, two.Warnings, 2*one.Warnings+1)
+	}
+
+	// Regresión GGA: el duplicado se clasifica antes de continuar; ningún veredicto
+	// queda con estado cero (que el journal escribiría como «state(0)»).
+	if n := two.States[contract.State(0)]; n != 0 {
+		t.Fatalf("veredictos sin clasificar: %d", n)
+	}
+	summaries, err := filepath.Glob(filepath.Join(cfg.Journal.Dir, "run-*", "summary.json"))
+	if err != nil || len(summaries) == 0 {
+		t.Fatalf("sin summary.json: %v", err)
+	}
+	sort.Strings(summaries)
+	data, err := os.ReadFile(summaries[len(summaries)-1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var summary struct {
+		States map[string]int `json:"states"`
+	}
+	if err := json.Unmarshal(data, &summary); err != nil {
+		t.Fatalf("summary ilegible: %v", err)
+	}
+	if n := summary.States["state(0)"]; n != 0 {
+		t.Fatalf("el journal registró %d estados vacíos", n)
 	}
 }

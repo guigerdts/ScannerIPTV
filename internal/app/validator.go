@@ -39,13 +39,14 @@ func (r routerFetcher) Get(ctx context.Context, req contract.FetchRequest) (*con
 
 // localGet sirve un archivo local como respuesta de lectura, con tope de bytes.
 func localGet(req contract.FetchRequest) (*contract.FetchResponse, error) {
-	f, err := os.Open(req.URL)
-	if err != nil {
-		return nil, apperr.Wrap(contract.ClassFormat, "fetch", "file.unreadable", false, err)
-	}
+	// El tope se valida antes de abrir: así el descriptor no se filtra en el error.
 	if req.MaxBytes <= 0 {
 		return nil, apperr.New(contract.ClassInternal, "fetch", "limit.missing", false,
 			"lectura local sin tope de bytes")
+	}
+	f, err := os.Open(req.URL)
+	if err != nil {
+		return nil, apperr.Wrap(contract.ClassFormat, "fetch", "file.unreadable", false, err)
 	}
 	max := req.MaxBytes
 	return &contract.FetchResponse{
@@ -98,7 +99,7 @@ func newValidator(cfg config.Config, router contract.Fetcher) *validator {
 			Binary: cfg.FFprobe.Path, MaxProcs: cfg.Jobs.MediaProcs,
 			Timeout: cfg.Retry.TotalTimeout.Std(), OutputBytes: cfg.Limits.ProbeOutputBytes,
 		}),
-		det:    detect.New(cfg.Detect.MinConfidence),
+		det:    detect.NewWithSniff(cfg.Detect.MinConfidence, int(cfg.Limits.SniffBytes)),
 		retry:  transport.NewRetryPolicy(cfg.Retry.MaxAttempts, cfg.Retry.Base.Std(), cfg.Retry.Cap.Std(), cfg.Retry.TotalTimeout.Std(), cfg.Retry.Seed),
 		policy: classify.New(classify.Options{}),
 	}
@@ -172,7 +173,10 @@ func (v *validator) inspect(ctx context.Context, ch *contract.Channel, ev *[]con
 	add(contract.LevelTransport, true, "net.ok", "")
 	add(contract.LevelHTTP, true, "http.ok", "")
 
-	det := v.det.Detect(head(data), hdr, ch.URL)
+	// El detector aplica `limits.sniff_bytes` (Detector.SniffBytes): truncar aquí a
+	// 4096 volvía inútil el límite configurado y podía confundir un master HLS con
+	// una lista plana.
+	det := v.det.Detect(data, hdr, ch.URL)
 	progress()
 	switch det.Kind {
 	case contract.KindUnknown:
@@ -1078,11 +1082,4 @@ func ceCode(ce *contract.Error) string {
 		return ""
 	}
 	return ce.Code
-}
-
-func head(data []byte) []byte {
-	if len(data) > 4096 {
-		return data[:4096]
-	}
-	return data
 }

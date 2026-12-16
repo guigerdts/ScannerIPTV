@@ -367,37 +367,13 @@ func TestProviderSettingsFromConfig(t *testing.T) {
 	}
 }
 
-func TestLoadSourceRightsValidatesDeclarations(t *testing.T) {
-	dir := t.TempDir()
-	good := filepath.Join(dir, "rights.json")
-	if err := os.WriteFile(good, []byte(`{"declarations":{"https://example.test/list.m3u":{"state":"license_declared","license":"CC-BY-4.0","evidence":["doc"],"date":"2026-12-15","scope":"M3U"}}}`), 0o600); err != nil {
-		t.Fatal(err)
+// El gate manual de derechos se retiró: --source-rights ya no existe y se rechaza.
+func TestSourceRightsFlagRemoved(t *testing.T) {
+	code, stderr := runDiscoverCLI(t, factory(), "", "discover", "--source-rights", "x.json")
+	if code != ExitUsage {
+		t.Fatalf("exit %d, se esperaba 2: %s", code, stderr)
 	}
-	got, err := loadSourceRights(good)
-	if err != nil {
-		t.Fatalf("declaración válida: %v", err)
-	}
-	if len(got) != 1 || got["https://example.test/list.m3u"].State != contract.RightsLicenseDeclared {
-		t.Fatalf("declaraciones = %#v", got)
-	}
-
-	badCases := map[string]string{
-		"incompleta": `{"declarations":{"x":{"state":"authorized"}}}`,
-		"unknown":    `{"declarations":{"x":{"state":"inventado"}}}`,
-		"clave":      `{"declarations":{" ":{"state":"prohibited"}}}`,
-		"extra":      `{"declarations":{},"otra":1}`,
-		"json":       `{`,
-	}
-	for name, body := range badCases {
-		path := filepath.Join(dir, name+".json")
-		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := loadSourceRights(path); err == nil {
-			t.Errorf("%s: se esperaba error", name)
-		}
-	}
-	if _, err := loadSourceRights(filepath.Join(dir, "missing.json")); err == nil {
-		t.Error("archivo ausente debe ser error de uso")
+	if !strings.Contains(stderr, "source-rights") {
+		t.Fatalf("el error debe nombrar el flag retirado: %q", stderr)
 	}
 }

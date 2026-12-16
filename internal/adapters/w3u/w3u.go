@@ -1,59 +1,49 @@
-// Package w3u declara W3U como requisito pendiente no soportado (D8, doc 03 §8.1).
-// Nunca se implementa por conjetura: sin especificación verificable no hay adaptador.
+// Package w3u clasifica los documentos W3U como un formato no soportado, con un
+// motivo explícito. W3U no condiciona el cierre del producto ni exige un adaptador,
+// muestras o documentación externa: se reconoce para rechazarlo con precisión y
+// nunca se declara soportado (D8, doc 03 §8.1).
 package w3u
 
 import (
 	"scanneriptv/internal/apperr"
 	"scanneriptv/internal/contract"
+	"scanneriptv/internal/detect"
 )
 
-// RequirementState documenta el estado del requisito en el código, no en un comentario.
-type RequirementState string
+// FormatState documenta en el código el estado del formato, no en un comentario.
+type FormatState string
 
 const (
-	// StatePending es el único estado válido hoy: requisito abierto sin soporte.
-	StatePending RequirementState = "pending"
-	// StateSupported solo sería válido con un adaptador implementado y probado.
-	StateSupported RequirementState = "supported"
+	// FormatUnsupported es el único estado válido: no hay especificación pública
+	// estable ni adaptador implementado y probado.
+	FormatUnsupported FormatState = "unsupported"
 )
 
-// Status describe el requisito W3U.
+// Status describe la clasificación del formato W3U.
 type Status struct {
-	Requirement RequirementState
-	Reason      string
-	Evidence    string
-	ClosesA4    bool
+	Format   FormatState
+	Reason   string
+	Evidence string
 }
 
-// Current devuelve el estado real y comprobable: pendiente, y A4 no se puede cerrar.
+// Current devuelve la clasificación real y comprobable: formato no soportado.
 func Current() Status {
 	return Status{
-		Requirement: StatePending,
-		Reason:      "no hay especificación pública estable ni muestras verificables; la búsqueda web devolvió HTTP 402",
-		Evidence:    "SPEC.md §4.1, §11 y criterio A4; docs/fase-1/03-reglas-de-funcionamiento.md §8.1",
-		ClosesA4:    false,
+		Format:   FormatUnsupported,
+		Reason:   "formato no soportado: no hay especificación pública estable ni adaptador implementado ni probado",
+		Evidence: "SPEC.md §4.1/§11; docs/fase-1/03-reglas-de-funcionamiento.md §8.1",
 	}
 }
 
 // UnsupportedError es el error tipado que se devuelve al pedir soporte W3U.
 func UnsupportedError() *contract.Error {
 	return apperr.New(contract.ClassUnsupported, "w3u", "w3u.unsupported", false,
-		"W3U es un requisito pendiente sin especificación verificable; no se implementa por conjetura")
+		"W3U es un formato no soportado: no hay especificación verificable ni adaptador implementado")
 }
 
 // Detect sólo reconoce la firma declarada de un documento W3U para poder rechazarlo
-// con precisión, sin afirmar que se sabe interpretarlo.
+// con precisión, sin afirmar que se sabe interpretarlo. Delega en la firma única del
+// detector para que descubrimiento y validación no clasifiquen distinto el mismo byte.
 func Detect(head []byte) bool {
-	// Heurística conservadora: un objeto JSON con la clave "w3u" en los primeros bytes.
-	// No se infiere el esquema ni se valida: solo se evita confundirlo con una lista M3U.
-	const max = 512
-	if len(head) > max {
-		head = head[:max]
-	}
-	for i := 0; i+5 < len(head); i++ {
-		if head[i] == '"' && string(head[i+1:i+4]) == "w3u" && head[i+4] == '"' {
-			return true
-		}
-	}
-	return false
+	return detect.HasW3USignature(head)
 }

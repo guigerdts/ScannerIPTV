@@ -73,13 +73,75 @@ func TestDetectXtreamAndUnsupportedJSON(t *testing.T) {
 	if d := New(0.8).Detect([]byte(xt), hdr(), "x"); d.Kind != contract.KindXtreamCatalog {
 		t.Fatalf("Xtream no detectado: %s", d.Kind)
 	}
-	w3u := `{"channels":[{"name":"a","url":"http://h/1"}]}`
-	d := New(0.8).Detect([]byte(w3u), hdr(), "x.w3u")
+	// Regresión: un catálogo JSON genérico con clave "channels" NO es W3U; sólo la
+	// firma declarada w3u se nombra como formato no soportado.
+	generic := `{"channels":[{"name":"a","url":"http://h/1"}]}`
+	d := New(0.8).Detect([]byte(generic), hdr(), "x.w3u")
+	if d.Kind != contract.KindUnknown {
+		t.Fatalf("catálogo JSON genérico no debe declararse soportado, got %s", d.Kind)
+	}
+	if strings.Contains(strings.Join(d.Evidence, " "), "W3U") {
+		t.Fatalf("el catálogo JSON genérico no debe confundirse con W3U: %v", d.Evidence)
+	}
+	w3u := `{"w3u":{"channels":[]}}`
+	d = New(0.8).Detect([]byte(w3u), hdr(), "x")
 	if d.Kind != contract.KindUnknown {
 		t.Fatalf("W3U no debe declararse soportado, got %s", d.Kind)
 	}
 	if !strings.Contains(strings.Join(d.Evidence, " "), "W3U") {
-		t.Fatalf("la evidencia debe nombrar el requisito pendiente: %v", d.Evidence)
+		t.Fatalf("la evidencia debe nombrar el formato no soportado: %v", d.Evidence)
+	}
+}
+
+// Regresión: la firma W3U ignora mayúsculas y reconoce la clave en cualquier
+// posición del documento, sin dar falsos positivos fuera de JSON.
+func TestHasW3USignature(t *testing.T) {
+	cases := []struct {
+		in   string
+		want bool
+	}{
+		{`{"W3U":1}`, true},
+		{`{"a":1,"W3u":{}}`, true},
+		{`{"w3u":1}`, true},
+		{`{"channels":[]}`, false},
+		{`#EXTM3U`, false},
+		{`{"w3ux":1}`, false},
+		// El nombre W3U como VALOR de un catálogo genérico no es una firma W3U.
+		{`{"provider":"w3u"}`, false},
+		{`{"channels":[{"name":"w3u"}]}`, false},
+		// Con espacios entre la clave y los dos puntos sí es la clave W3U.
+		{`{"w3u" : 1}`, true},
+		{``, false},
+	}
+	for _, tc := range cases {
+		if got := HasW3USignature([]byte(tc.in)); got != tc.want {
+			t.Errorf("HasW3USignature(%q) = %v", tc.in, got)
+		}
+	}
+}
+
+func TestDetectSniffBytesComesFromConfig(t *testing.T) {
+	// Una firma M3U más allá del techo por defecto sólo se ve si el llamador pasa un
+	// techo mayor; el detector no impone 16 KiB fijos (regla: los límites son
+	// configuración, no literales).
+	body := make([]byte, DefaultSniffBytes+32)
+	for i := range body {
+		body[i] = ' '
+	}
+	copy(body[DefaultSniffBytes:], "#EXTM3U\n#EXTINF:-1,A\nhttp://h/a\n")
+
+	if d := NewWithSniff(0.5, 64).Detect(body, hdr(), ""); d.Kind == contract.KindPlaylistM3U {
+		t.Fatalf("un techo menor no debe ver la firma: %s", d.Kind)
+	}
+	wide := NewWithSniff(0.5, len(body))
+	if d := wide.Detect(body, hdr(), ""); d.Kind != contract.KindPlaylistM3U {
+		t.Fatalf("el techo configurado debe alcanzar la firma: %s (%v)", d.Kind, d.Evidence)
+	}
+	if wide.SniffBytes != len(body) {
+		t.Fatalf("SniffBytes no se conservó: %d", wide.SniffBytes)
+	}
+	if got := NewWithSniff(0.5, 0).SniffBytes; got != DefaultSniffBytes {
+		t.Fatalf("techo cero debe caer al default: %d", got)
 	}
 }
 

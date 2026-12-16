@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -95,11 +94,10 @@ func runDiscoverWith(args []string, stdin io.Reader, stderr io.Writer, deps disc
 	out := fs.String("out", "", "archivo JSON del informe (default: <state_dir>/<run_id>/report.json)")
 	reportPathFlag := fs.String("report", "", "alias de --out para el informe JSON")
 	exportPath := fs.String("export", "", "archivo M3U de salida (default: export.output de la configuración)")
-	dryRun := fs.Bool("dry-run", false, "solo describir las consultas previstas; no consulta, no descarga, no escribe")
+	dryRun := fs.Bool("dry-run", false, "solo describir las consultas previstas e imprimir el informe por stderr; no consulta, no descarga, no escribe")
 	resume := fs.String("resume", "", "reanudar la corrida con este run_id en state_dir")
 	includeWarn := fs.Bool("include-warnings", false, "exportar también FUNCIONAL CON ADVERTENCIAS")
 	strict := fs.Bool("strict", false, "exportar solo FUNCIONAL (incompatible con --include-warnings)")
-	sourceRightsPath := fs.String("source-rights", "", "archivo JSON con declaraciones de derechos por fuente (A-D9); sin declaración no se exporta contenido descubierto")
 	fs.Var(&providersFlag, "providers", "proveedores a consultar, separados por comas o repetibles (anula el archivo)")
 	fs.Var(&providerFlag, "provider", "proveedor a consultar (repetible; alias de --providers)")
 	if err := fs.Parse(args); err != nil {
@@ -138,16 +136,6 @@ func runDiscoverWith(args []string, stdin io.Reader, stderr io.Writer, deps disc
 		return ExitUsage
 	}
 
-	var sourceRights map[string]contract.RightsRecord
-	if *sourceRightsPath != "" {
-		loaded, err := loadSourceRights(*sourceRightsPath)
-		if err != nil {
-			fmt.Fprintf(stderr, "error en --source-rights: %v\n", err)
-			return ExitUsage
-		}
-		sourceRights = loaded
-	}
-
 	if deps.providers == nil {
 		fmt.Fprintln(stderr, "error: no hay factory de proveedores")
 		return ExitUsage
@@ -162,24 +150,21 @@ func runDiscoverWith(args []string, stdin io.Reader, stderr io.Writer, deps disc
 	defer stop()
 
 	var channels []contract.Channel
-	var channelRights []contract.RightsRecord
 	report, runErr := discovery.Run(ctx, discovery.RunOptions{
-		Settings:     runSettingsFrom(cfg.Discovery, cfg.Transport),
-		Providers:    providers,
-		Seeds:        cfg.Discovery.Seeds,
-		StateDir:     cfg.Discovery.StateDir,
-		RunID:        *resume,
-		Resume:       *resume != "",
-		DryRun:       *dryRun,
-		SourceRights: sourceRights,
-		OnSource: func(src discovery.DiscoveredSource, chans []contract.Channel) {
+		Settings:  runSettingsFrom(cfg.Discovery, cfg.Transport, cfg.Detect, cfg.Limits),
+		Providers: providers,
+		Seeds:     cfg.Discovery.Seeds,
+		StateDir:  cfg.Discovery.StateDir,
+		RunID:     *resume,
+		Resume:    *resume != "",
+		DryRun:    *dryRun,
+		OnSource: func(_ discovery.DiscoveredSource, chans []contract.Channel) {
 			channels = append(channels, chans...)
-			for range chans {
-				channelRights = append(channelRights, src.Rights)
-			}
 		},
 	})
-	if ctx.Err() != nil {
+	// Sólo es cancelación si el motor no completó. Una señal después de publicar el
+	// informe no convierte en cancelada una corrida ya confirmada.
+	if ctx.Err() != nil && runErr != nil {
 		return ExitCancelled
 	}
 
@@ -235,15 +220,14 @@ func runDiscoverWith(args []string, stdin io.Reader, stderr io.Writer, deps disc
 		outFile = cfg.Export.Output
 	}
 	code, vrep := app.Run(ctx, app.Options{
-		Config:        cfg,
-		Channels:      channels,
-		ChannelRights: channelRights,
-		IncludeWarn:   discoverIncludeWarnings(*includeWarn, cfg),
-		Strict:        *strict,
-		Output:        outFile,
-		Version:       version(),
-		Command:       []string{"discover"},
-		Stderr:        stderr,
+		Config:      cfg,
+		Channels:    channels,
+		IncludeWarn: discoverIncludeWarnings(*includeWarn, cfg),
+		Strict:      *strict,
+		Output:      outFile,
+		Version:     version(),
+		Command:     []string{"discover"},
+		Stderr:      stderr,
 	})
 	fmt.Fprintf(stderr, "validación: %d canales, %d exportables\n", vrep.Entries, vrep.Exportable)
 	return app.ExitForRun(ctx, code, vrep)
@@ -253,36 +237,6 @@ func runDiscoverWith(args []string, stdin io.Reader, stderr io.Writer, deps disc
 // advertencias y la configuración también; --strict las anula en la política.
 func discoverIncludeWarnings(flag bool, cfg config.Config) bool {
 	return flag || cfg.Export.IncludeWarnings
-}
-
-// loadSourceRights lee declaraciones de derechos revisadas por el operador
-// (A-D9). Cada entrada se valida completa: una declaración incompleta es un error
-// de uso, no un permiso implícito.
-func loadSourceRights(path string) (map[string]contract.RightsRecord, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("no se pudo leer el archivo: %w", err)
-	}
-	var doc struct {
-		Declarations map[string]contract.RightsRecord `json:"declarations"`
-	}
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&doc); err != nil {
-		return nil, fmt.Errorf("JSON inválido: %w", err)
-	}
-	if dec.More() {
-		return nil, fmt.Errorf("JSON con contenido extra después de las declaraciones")
-	}
-	for key, rec := range doc.Declarations {
-		if strings.TrimSpace(key) == "" {
-			return nil, fmt.Errorf("clave de fuente vacía")
-		}
-		if err := rec.Validate(); err != nil {
-			return nil, fmt.Errorf("fuente %q: %w", key, err)
-		}
-	}
-	return doc.Declarations, nil
 }
 
 func publishReport(ctx context.Context, path string, report discovery.RunReport) error {
@@ -307,8 +261,10 @@ func publishReport(ctx context.Context, path string, report discovery.RunReport)
 	})
 }
 
-func runSettingsFrom(d config.Discovery, t config.Transport) discovery.RunSettings {
+func runSettingsFrom(d config.Discovery, t config.Transport, det config.Detect, lim config.Limits) discovery.RunSettings {
 	return discovery.RunSettings{
+		MinConfidence:           det.MinConfidence,
+		SniffBytes:              int(lim.SniffBytes),
 		DNSTimeout:              t.DNSTimeout.Std(),
 		ConnectTimeout:          t.ConnectTimeout.Std(),
 		TLSTimeout:              t.TLSTimeout.Std(),
@@ -358,20 +314,10 @@ func splitFlagList(values []string) []string {
 }
 
 func splitOnComma(v string) []string {
-	var out []string
-	start := 0
-	for i := 0; i <= len(v); i++ {
-		if i == len(v) || v[i] == ',' {
-			token := v[start:i]
-			for len(token) > 0 && (token[0] == ' ' || token[0] == '\t') {
-				token = token[1:]
-			}
-			for len(token) > 0 && (token[len(token)-1] == ' ' || token[len(token)-1] == '\t') {
-				token = token[:len(token)-1]
-			}
-			out = append(out, token)
-			start = i + 1
-		}
+	parts := strings.Split(v, ",")
+	out := make([]string, len(parts))
+	for i, p := range parts {
+		out[i] = strings.Trim(p, " \t")
 	}
 	return out
 }
