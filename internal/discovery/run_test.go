@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -336,9 +337,9 @@ func TestRunFollowsReferencesBreadthFirst(t *testing.T) {
 func TestRunResumeSkipsTerminalTasks(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/robots.txt", func(w http.ResponseWriter, _ *http.Request) { http.NotFound(w, nil) })
-	var hits int
+	var hits atomic.Int64
 	mux.HandleFunc("/list.m3u", func(w http.ResponseWriter, _ *http.Request) {
-		hits++
+		hits.Add(1)
 		w.Header().Set("Content-Type", "audio/x-mpegurl")
 		_, _ = w.Write([]byte("#EXTM3U\n#EXTINF:-1,Canal\nhttp://127.0.0.1:1/a.ts\n"))
 	})
@@ -361,8 +362,8 @@ func TestRunResumeSkipsTerminalTasks(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if len(first.Documents) != 1 || hits != 1 {
-		t.Fatalf("primera corrida: documentos=%d hits=%d", len(first.Documents), hits)
+	if n := hits.Load(); len(first.Documents) != 1 || n != 1 {
+		t.Fatalf("primera corrida: documentos=%d hits=%d", len(first.Documents), n)
 	}
 
 	second, err := Run(context.Background(), RunOptions{
@@ -378,8 +379,8 @@ func TestRunResumeSkipsTerminalTasks(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run resume: %v", err)
 	}
-	if hits != 1 {
-		t.Fatalf("la reanudación volvió a descargar: hits=%d", hits)
+	if n := hits.Load(); n != 1 {
+		t.Fatalf("la reanudación volvió a descargar: hits=%d", n)
 	}
 	if len(second.Documents) != 0 {
 		t.Fatalf("la reanudación reprocesó tareas terminales: %#v", second.Documents)

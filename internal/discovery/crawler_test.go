@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -386,12 +387,14 @@ func TestTooManyRedirects(t *testing.T) {
 // --- T-CRW-12: servidor lento -> timeout y reintento ----------------------
 
 func TestSlowServerTimeoutRetries(t *testing.T) {
-	var hits int
+	// El servidor lento sigue escribiendo cuando Fetch ya agotó los reintentos y
+	// volvió: el contador compartido necesita sincronización (TSAN lo detectó).
+	var hits atomic.Int64
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if robots404(w, r) {
 			return
 		}
-		hits++
+		hits.Add(1)
 		time.Sleep(300 * time.Millisecond)
 		_, _ = w.Write([]byte("#EXTM3U\n"))
 	}))
@@ -406,8 +409,8 @@ func TestSlowServerTimeoutRetries(t *testing.T) {
 	if res.Class != contract.ClassTimeout {
 		t.Fatalf("clase = %q (quiero timeout)", res.Class)
 	}
-	if hits < 2 {
-		t.Fatalf("no se reintentó: %d intentos", hits)
+	if got := hits.Load(); got < 2 {
+		t.Fatalf("no se reintentó: %d intentos", got)
 	}
 }
 

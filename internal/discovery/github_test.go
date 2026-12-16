@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -131,9 +132,11 @@ func TestGitHubPagination(t *testing.T) {
 
 // T-PRV-04: cuota agotada no emite consultas nuevas.
 func TestGitHubQuotaExhausted(t *testing.T) {
-	requests := 0
+	// El handler corre en otra goroutine: cualquier lectura desde el test necesita
+	// sincronización (el detector de carreras de CI la exige).
+	var requests atomic.Int64
 	g, _ := newGitHubFor(t, func(w http.ResponseWriter, r *http.Request) {
-		requests++
+		requests.Add(1)
 		w.Header().Set("X-RateLimit-Limit", "10")
 		w.Header().Set("X-RateLimit-Remaining", "0")
 		w.Header().Set("X-RateLimit-Reset", "9999999999")
@@ -150,8 +153,8 @@ func TestGitHubQuotaExhausted(t *testing.T) {
 	if apperrClass(err) != contract.ClassLimit {
 		t.Fatalf("clase tras cuota = %v", apperrClass(err))
 	}
-	if requests != 1 {
-		t.Fatalf("se emitieron %d solicitudes con cuota agotada", requests)
+	if n := requests.Load(); n != 1 {
+		t.Fatalf("se emitieron %d solicitudes con cuota agotada", n)
 	}
 	if g.Status() != StatusDegraded {
 		t.Fatalf("status = %q", g.Status())

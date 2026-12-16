@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"scanneriptv/internal/contract"
@@ -80,9 +81,9 @@ func TestGitLabSearchRepositories(t *testing.T) {
 
 // T-PRV-05b: cuota agotada no emite una segunda solicitud en el run.
 func TestGitLabQuotaExhausted(t *testing.T) {
-	var calls int
+	var calls atomic.Int64
 	g, _ := newGitLabFor(t, func(w http.ResponseWriter, _ *http.Request) {
-		calls++
+		calls.Add(1)
 		w.Header().Set("RateLimit-Limit", "1")
 		w.Header().Set("RateLimit-Remaining", "0")
 		_, _ = w.Write([]byte(`[]`))
@@ -100,8 +101,8 @@ func TestGitLabQuotaExhausted(t *testing.T) {
 	if !ok || ce.Class != contract.ClassLimit {
 		t.Fatalf("error = %#v", err)
 	}
-	if calls != 1 {
-		t.Fatalf("solicitudes = %d, se esperaba 1", calls)
+	if n := calls.Load(); n != 1 {
+		t.Fatalf("solicitudes = %d, se esperaba 1", n)
 	}
 	if g.Status() != StatusDegraded {
 		t.Fatalf("status = %q", g.Status())
