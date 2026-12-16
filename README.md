@@ -866,7 +866,7 @@ explícito, sin implementar por conjetura y sin bloquear el cierre.
   política; no se detectó en el código ni en las pruebas. El resto de cabeceras se elimina.
 - **Carreras: medidas en CI, no localmente.** `make race` no corre en `android/arm64`; el CI Linux
   (`.github/workflows/race.yml`) ejecuta `CGO_ENABLED=1 go test -race ./... -count=1` y pasó sobre `44561e9`
-  y sobre el HEAD final `c6d914c` (runs [49724028944](https://github.com/guigerdts/ScannerIPTV/actions/runs/49724028944)
+  y sobre el commit de código final `c6d914c` (runs [49724028944](https://github.com/guigerdts/ScannerIPTV/actions/runs/49724028944)
   y [49759992119](https://github.com/guigerdts/ScannerIPTV/actions/runs/49759992119)). La primera corrida
   detectó dos carreras en el código de prueba del descubrimiento, ya corregidas con `atomic`.
 - **A17 pendiente.** La reproducción real de canales de prueba autorizados no puede demostrarse sin fuente
