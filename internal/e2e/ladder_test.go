@@ -159,6 +159,9 @@ func TestLadderTimeout(t *testing.T) {
 	cfg.Transport.ReadTimeout = config.Duration(300 * time.Millisecond)
 	cfg.Transport.TLSTimeout = config.Duration(time.Second)
 	cfg.Retry.TotalTimeout = config.Duration(5 * time.Second)
+	// El default de 5s de slow_start_threshold excede el read_timeout de 300ms
+	// de esta prueba y la validación lo rechazaría antes de abrir red.
+	cfg.Validation.SlowStartThreshold = config.Duration(100 * time.Millisecond)
 	cfgPath := configFile(t, cfg)
 	code, stderr, published, states := runSingle(t, cfgPath, cfg.Journal.Dir,
 		"#EXTINF:-1,Lento\n"+srv.URL+"/x.ts\n")

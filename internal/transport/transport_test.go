@@ -474,3 +474,171 @@ func TestBodyIdleTimeoutDoesNotFireOnActiveStream(t *testing.T) {
 		t.Fatalf("bytes: %d, se esperaban %d", len(got), chunks*len("dato"))
 	}
 }
+
+// DEF-03 (S3/CA-10): FirstByte mide desde el inicio del intento hasta el primer byte
+// del cuerpo 2xx, incluye redirecciones internas del intento y no altera los bytes.
+func TestGetFirstByteObservedWithDelayAndRedirect(t *testing.T) {
+	const delay = 40 * time.Millisecond
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/start":
+			http.Redirect(w, r, "/body", http.StatusFound)
+		case "/body":
+			time.Sleep(delay)
+			_, _ = io.WriteString(w, "datos")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	f := testFetcher(true)
+	resp, err := f.Get(context.Background(), contract.FetchRequest{URL: srv.URL + "/start"})
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	body, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if err != nil {
+		t.Fatalf("leer cuerpo: %v", err)
+	}
+	if string(body) != "datos" {
+		t.Fatalf("el observador alteró el cuerpo: %q", body)
+	}
+	if resp.FirstByte < delay/2 {
+		t.Fatalf("FirstByte=%v, debía incluir el retardo del recurso final (%v)", resp.FirstByte, delay)
+	}
+	if resp.FirstByte > 2*time.Second {
+		t.Fatalf("FirstByte irrazonable: %v", resp.FirstByte)
+	}
+
+	dresp, err := f.GetDetailed(context.Background(), contract.FetchRequest{URL: srv.URL + "/body"})
+	if err != nil {
+		t.Fatalf("GetDetailed: %v", err)
+	}
+	_, _ = io.Copy(io.Discard, dresp.Body)
+	_ = dresp.Body.Close()
+	if dresp.FirstByte < delay/2 {
+		t.Fatalf("GetDetailed.FirstByte=%v, debía incluir el retardo", dresp.FirstByte)
+	}
+}
+
+// Un cuerpo vacío no tiene primer byte observado: FirstByte queda en 0.
+func TestGetFirstByteZeroOnEmptyBody(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	f := testFetcher(true)
+	resp, err := f.Get(context.Background(), contract.FetchRequest{URL: srv.URL})
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if len(body) != 0 {
+		t.Fatalf("cuerpo inesperado: %q", body)
+	}
+	if resp.FirstByte != 0 {
+		t.Fatalf("FirstByte=%v, un cuerpo vacío no observa primer byte", resp.FirstByte)
+	}
+}
+
+// Una respuesta no-2xx no envuelve el cuerpo: GetDetailed deja FirstByte en 0.
+func TestGetDetailedFirstByteZeroOnNon2xx(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(30 * time.Millisecond)
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = io.WriteString(w, "no")
+	}))
+	defer srv.Close()
+
+	f := testFetcher(true)
+	resp, err := f.GetDetailed(context.Background(), contract.FetchRequest{URL: srv.URL})
+	if err != nil {
+		t.Fatalf("GetDetailed: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.Status != http.StatusNotFound {
+		t.Fatalf("status=%d", resp.Status)
+	}
+	if resp.FirstByte != 0 {
+		t.Fatalf("FirstByte=%v, una respuesta no-2xx no mide TTFB", resp.FirstByte)
+	}
+}
+
+// DEF-03 (S3/CA-10, N4): FirstByte mide solo el intento exitoso. La prueba usa
+// compuertas controladas: el intento fallido se retiene 300 ms y el exitoso
+// 80 ms antes de entregar el primer byte. No depende de un límite absoluto de
+// velocidad de la máquina, sino de la diferencia entre ambas compuertas.
+func TestRetryFirstByteMeasuresOnlySuccessfulAttempt(t *testing.T) {
+	firstStarted := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	secondStarted := make(chan struct{})
+	releaseSecond := make(chan struct{})
+	var calls atomic.Int32
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			close(firstStarted)
+			<-releaseFirst
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		close(secondStarted)
+		<-releaseSecond
+		_, _ = io.WriteString(w, "ok")
+	}))
+	defer srv.Close()
+
+	f := testFetcher(true)
+	policy := NewRetryPolicy(3, time.Millisecond, time.Millisecond, 5*time.Second, 1)
+	type outcome struct {
+		resp     *contract.FetchResponse
+		attempts int
+		err      error
+	}
+	done := make(chan outcome, 1)
+	start := time.Now()
+	go func() {
+		resp, attempts, err := policy.Do(context.Background(), func(ctx context.Context) (*contract.FetchResponse, error) {
+			return f.Get(ctx, contract.FetchRequest{URL: srv.URL})
+		})
+		done <- outcome{resp: resp, attempts: attempts, err: err}
+	}()
+
+	const failedHeld = 300 * time.Millisecond
+	const successHeld = 80 * time.Millisecond
+	<-firstStarted
+	time.Sleep(failedHeld)
+	close(releaseFirst)
+	<-secondStarted
+	time.Sleep(successHeld)
+	close(releaseSecond)
+
+	res := <-done
+	total := time.Since(start)
+	if res.err != nil {
+		t.Fatalf("Do: %v", res.err)
+	}
+	if res.resp == nil {
+		t.Fatal("sin respuesta")
+	}
+	_, _ = io.Copy(io.Discard, res.resp.Body)
+	_ = res.resp.Body.Close()
+	if res.attempts != 2 {
+		t.Fatalf("intentos=%d, se esperaba 2", res.attempts)
+	}
+	if total <= failedHeld {
+		t.Fatalf("el intento fallido debió consumir tiempo: total=%v", total)
+	}
+	// El primer byte del intento exitoso incluye su compuerta controlada; si
+	// incluyera el fallo o el backoff sería del orden de `total`, no de `successHeld`.
+	if res.resp.FirstByte < successHeld {
+		t.Fatalf("FirstByte=%v no incluyó la compuerta del intento exitoso (%v)", res.resp.FirstByte, successHeld)
+	}
+	if res.resp.FirstByte >= total-failedHeld/2 {
+		t.Fatalf("FirstByte=%v incluyó el intento fallido o el backoff (total=%v)", res.resp.FirstByte, total)
+	}
+}

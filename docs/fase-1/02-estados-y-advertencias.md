@@ -138,8 +138,62 @@ Solo estas pueden rebajar un canal **que ya alcanzó L5** a `functional_with_war
 | `play.timestamp_discontinuity` | Discontinuidad declarada (`EXT-X-DISCONTINUITY` o salto de timeline marcado), con avance medible después del salto | L5 | — |
 | `play.bitrate_deviation` | Bitrate medido < 50 % o > 200 % del declarado (`BANDWIDTH` HLS / `@bandwidth` DASH) | L4 | 50 % / 200 % |
 | `play.live_edge_short` | Playlist en vivo con menos de 3 × `EXT-X-TARGETDURATION` de contenido disponible, pero aún con ≥ `advance_min_units` segmentos | L2 | 3 × target |
-| `play.decode_errors_low` | ffprobe (L4) reporta errores de decodificación con ratio bajo y L5 sí avanza | L4 | 5 % de la ventana |
-| `play.slow_start` | Primer byte o primer segmento por encima del umbral de aviso, dentro del timeout duro | L1 | 5 s |
+| `play.decode_errors_low` | En la invocación única de L4 sobre archivo local, alguna pista A/V con `F_t > 0`, `U_t ≥ validate.decode_min_packets` y `0 < E_t/U_t ≤ validate.decode_error_ratio`, sin pista con ratio alto ni muestra insuficiente con déficits, y L5 avanza | L4 | `validate.decode_error_ratio = 0.05`; `validate.decode_min_packets = 10`; `validate.decode_sample_packets = 200` |
+| `play.slow_start` | TTFB del intento HTTP(S) exitoso que entrega el primer byte del cuerpo del recurso de entrada, medido en la lectura acotada de entrada, supera `validate.slow_start_threshold` dentro de su plazo de lectura, y el canal alcanza L5 | L1 | `validate.slow_start_threshold = 5s` |
+| `play.track_unobserved` | En la invocación única de L4 sobre archivo local, una pista A/V presente en `streams` tiene `F_t = 0` frames con timestamp numérico en la muestra, sin otra pista con ratio alto, muestra insuficiente con déficits o salida truncada que abra un bloqueo de L4 | L4 | `validate.decode_sample_packets = 200`; `validate.decode_min_packets = 10` |
+
+**Medición de `play.slow_start`.** El TTFB se mide del intento de obtención HTTP(S) exitoso que
+entrega el primer byte del cuerpo del recurso de entrada del canal (manifiesto inicial o stream
+directo), en la lectura acotada de entrada con la que se detecta el contenido, desde el inicio
+del intento, antes de DNS/conexión/TLS, hasta el primer byte del cuerpo de la respuesta 2xx
+final de ese intento, incluidas las redirecciones internas del intento. No incluye intentos
+fallidos previos, backoff ni descargas posteriores (variante, media playlist, init, segmentos o
+prefijo de L4). Si la lectura acotada se truncó y el manifiesto se relee completo, esa segunda
+lectura no actualiza el TTFB. `TTFB = 0` significa no observado y no emite advertencia.
+
+La secuencia de sniff está acotada por un único contexto con
+`transport.read_timeout` y, además, por `retry.total_timeout`; el presupuesto máximo de la
+secuencia completa es `min(transport.read_timeout, retry.total_timeout)`, no el plazo residual
+de cada intento. Cada intento dispone del plazo residual que quede en ese contexto después de
+reintentos y backoff. `validate.slow_start_threshold` debe ser positivo y menor que ese
+presupuesto máximo. La advertencia exige `TTFB > validate.slow_start_threshold`, éxito del
+intento dentro de su contexto efectivo y que el canal alcance L5; un timeout, un error de red
+o un intento agotado conserva el estado de error correspondiente y no emite la advertencia.
+
+**Medición de `play.decode_errors_low`.** Se mide en la misma y única invocación de ffprobe de
+L4, siempre sobre un archivo local y con `-protocol_whitelist file`. ffprobe usa `-err_detect
+explode`, `-show_streams -show_packets -show_frames`, `-print_format json` y una ventana
+acotada por `validate.decode_sample_packets`. `stderr` se acota a 4 KiB, se conserva como máximo
+ese prefijo y se descarta: nunca se interpreta. `stdout` se acota por
+`limits.probe_output_bytes`; su exceso se detecta y produce el resultado tipado
+`ProbeResult.OutputTruncated`, sin `format_error`.
+
+Por cada pista A/V declarada en `streams`, `U_t` son los paquetes con `pts_time` numérico y sin
+flag `D`; `F_raw,t` son los frames con timestamp numérico y `F_t` es `F_raw,t` menos un frame
+por cada paquete con flag `D` y PTS numérico, retirado uno a uno con tolerancia de 1 ms antes
+del emparejamiento; los frames de paquetes excluidos no se usan para emparejar paquetes
+computables. `E_t` se calcula emparejando los paquetes computables y los frames restantes por
+multiplicidad, uno a uno, con tolerancia de 1 ms, y contando paquetes sin frame propio; los
+frames sobrantes se descartan y no compensan déficits. `r_t = E_t/U_t`; no hay ratio global que
+sume pistas. Toda pista con `F_t = 0` se excluye del ratio y recibe `play.track_unobserved`
+(advertencia `playback`, nivel L4), incluidas las de stream directo; no se la declara limpia,
+salvo que otra pista evaluada abra un bloqueo de L4 (ratio alto, muestra insuficiente con
+déficits o salida truncada), que prevalece. `play.track_missing` conserva su semántica y
+emisión existentes para la pista declarada en un maestro HLS que no aparece en la evidencia de
+L4; no se reutiliza para `F_t = 0` en `streams`. `validate.decode_min_packets = 10` se justifica
+con la sensibilidad N=10/20/50/100 de §2.2.3: con `U_t = 10` un único paquete fallido da
+`0.10 > 0.05`, con `U_t = 20` da `0.05` (ratio bajo) y los controles limpios mantienen
+`E_t = 0`; `validate.decode_error_ratio` permanece en `0.05`. Si una pista con frames tiene
+`U_t < validate.decode_min_packets` y `E_t > 0`, se registra
+`probe.decode_sample_insufficient` y el canal no alcanza L5; si `E_t = 0` no se evalúa para
+advertencia. Con `U_t ≥ min`: `E_t = 0` está limpia; `0 < r_t ≤ validate.decode_error_ratio`
+aporta `play.decode_errors_low` (clase playback, nivel L4) si no hay una pista peor; y
+`r_t > validate.decode_error_ratio` produce `probe.decode_errors_high`, L4 no concede evidencia
+de decodificación, el canal no alcanza L5 y queda `indeterminate` (regla 7). El estado solo pasa
+a `functional_with_warnings` si el canal alcanza L5. Un JSON válido sin `packets_and_frames` ni
+`packets`/`frames` registra `probe.decode_metric_unavailable`, no infiere ausencia de errores y
+conserva el criterio de pistas de L4. `-err_detect explode` no garantiza detectar todos los
+errores y `E = 0` solo significa ausencia de déficits observados en la muestra.
 
 **Código eliminado: `play.window_short`.** Su definición anterior ("L5 validó menos de la ventana pero
 avanzó") contradecía la regla de que una advertencia solo describe algo que funciona con una imperfección
@@ -220,8 +274,9 @@ Cada código necesita una prueba que lo produzca de forma determinista. Sin eso,
 | `play.timestamp_discontinuity` | TS con `EXT-X-DISCONTINUITY` declarada entre dos segmentos | `functional_with_warnings` |
 | `play.bitrate_deviation` | Playlist declara `BANDWIDTH` 10× el real | `functional_with_warnings` |
 | `play.live_edge_short` | Playlist en vivo con 2 segmentos cuando el target exigiría 3 | `functional_with_warnings` |
-| `play.decode_errors_low` | TS con corrupción por debajo del 5 % | `functional_with_warnings` |
-| `play.slow_start` | Servidor que demora 6 s el primer byte | `functional_with_warnings` |
+| `play.decode_errors_low` | TS local con pista A/V con `F_t > 0`, `U_t ≥ validate.decode_min_packets` (p. ej. 200 paquetes), corrupción leve determinista en un paquete no clave que con `-err_detect explode` produce `0 < E_t/U_t ≤ validate.decode_error_ratio`, sin pista con ratio alto, y stream apto para L5 | `functional_with_warnings` y `play.decode_errors_low` presente; control limpio: `functional` sin la advertencia |
+| `play.slow_start` | Servidor local que retrasa el primer byte del cuerpo por encima de `validate.slow_start_threshold` configurado para la prueba (p. ej. umbral `100ms`, retardo `300ms`) y luego sirve un stream válido | `functional_with_warnings` y `play.slow_start` presente; control con retardo menor al umbral: `functional` sin la advertencia |
+| `play.track_unobserved` | Stream directo o de manifiesto con pista A/V declarada en `streams` y `F_t = 0` en la muestra, sin bloqueo de L4 que prevalezca | `functional_with_warnings` con `play.track_unobserved` si L5 avanza; `indeterminate` si no; nunca `play.decode_errors_low` |
 | `meta.*` (los 8) | Fixture con esos metadatos ausentes o incoherentes | Estado `functional`, códigos solo en el journal |
 
 Pruebas de conjunto obligatorias:
@@ -231,3 +286,38 @@ Pruebas de conjunto obligatorias:
 - `TestFunctionalRequiresAdvance` verifica que L4 sin L5 produce `indeterminate`.
 - `TestWindowShortRemoved` verifica que ninguna referencia a `play.window_short` sobrevive en el código ni
   en la salida del journal.
+
+Casos obligatorios adicionales de la métrica de decodificación (DEF-03):
+
+- Caso por pista con audio limpio abundante y video con `r_video > validate.decode_error_ratio`:
+  `probe.decode_errors_high`, `indeterminate`, nunca diluido por el audio.
+- Caso con PTS duplicados y un frame faltante en uno de los PTS repetidos: dos paquetes con el
+  mismo PTS y un solo frame dan `E_t = 1`; con dos frames `E_t = 0`; el control sin corrupción
+  da `E_t = 0`.
+- Caso con PTS reordenados: paquetes y frames en orden no monotónico se ordenan antes del
+  emparejamiento; un frame faltante sigue produciendo `E_t = 1` y sin faltantes `E_t = 0`.
+- Caso con frames adicionales: frames sin paquete correspondiente se descartan como sobrantes
+  y no reducen `E_t`; dos paquetes sin frame con frames en otros instantes dan `E_t = 2`.
+- Caso con paquete computable sin frame: cada paquete computable sin pareja incrementa `E_t`
+  aunque haya frames sobrantes en otro instante.
+- Caso con paquete con flag `D` (p. ej. `Skip Samples` de fMP4): el paquete se excluye de
+  `U_t`; su frame se retira de `F_raw,t` antes del emparejamiento. Si un paquete `D` y su frame
+  conviven con un paquete computable sin frame propio y solo hay un frame, el frame se retira
+  para el `D` y el computable queda con `E_t = 1`; si el `D` no tiene frame, no afecta a `F_t`
+  ni cuenta error. Un paquete `D` y su frame con control sin otros paquetes dan `E_t = 0`, sin
+  advertencia.
+- Casos de propagación de ratio alto en directo completo, directo truncado, HLS y DASH:
+  `indeterminate`, sin L5 y sin `format_error`.
+- Caso con `U_t < validate.decode_min_packets` y `E_t > 0`: `probe.decode_sample_insufficient`,
+  sin advertencia baja y sin L5; caso con `U_t < min` y `E_t = 0`: no contamina a otras pistas.
+- Caso con pista A/V directa o de manifiesto sin frames (`F_t = 0`): `play.track_unobserved` y
+  nunca `play.decode_errors_low`; si L5 avanza, `functional_with_warnings`. Con una pista que
+  abre bloqueo de L4 (ratio alto, muestra insuficiente o salida truncada), prevalece el bloqueo
+  y no se emite `play.track_unobserved`. `play.track_missing` conserva su emisión en maestros
+  HLS sin duplicarse.
+- Casos de `stderr > 4 KiB` y de salida `stdout` que excede el tope: no `format_error`; el
+  segundo da `probe.output_truncated` e `indeterminate`.
+- Casos de JSON con `packets_and_frames`, con `packets`/`frames` separados y con estructura no
+  reconocida (`probe.decode_metric_unavailable`, sin inventar `E = 0`).
+- Caso documental de falso negativo conocido de `-err_detect explode` (`E = 0` con `stderr`
+  no vacío), sin interpretar `stderr`.

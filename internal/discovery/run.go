@@ -120,6 +120,9 @@ type CandidateReport struct {
 	// Tree informa cuántas listas se expandieron de este candidato-repositorio. Un
 	// candidato con Tree > 0 no se rastreó como página: se expandió por árbol.
 	Tree int `json:"tree,omitempty"`
+	// TreeTruncated cuenta las listas del árbol omitidas por el tope global de
+	// candidatos (`budget_exhausted`), sin confundirlas con descartes por contenido.
+	TreeTruncated int `json:"tree_truncated,omitempty"`
 }
 
 // DocumentReport describe un documento descargado y extraído.
@@ -134,8 +137,11 @@ type DocumentReport struct {
 	Code       string              `json:"code,omitempty"`
 	Class      contract.ErrorClass `json:"class,omitempty"`
 	References int                 `json:"references"`
-	Channels   int                 `json:"channels"`
-	Truncated  bool                `json:"truncated,omitempty"`
+	// ReferencesOmitted cuenta las referencias del documento no seguidas por
+	// `max_depth` (`depth_exceeded`), con su motivo en procedencia e informe.
+	ReferencesOmitted int  `json:"references_omitted,omitempty"`
+	Channels          int  `json:"channels"`
+	Truncated         bool `json:"truncated,omitempty"`
 }
 
 // SourceReport describe una fuente de catálogo extraída.
@@ -167,6 +173,12 @@ type TotalsReport struct {
 	ChannelsExtracted int `json:"channels_extracted"`
 	// Rejected cuenta referencias descartadas con motivo tipado.
 	Rejected int `json:"rejected,omitempty"`
+	// Truncated cuenta referencias/candidatos omitidos por límites sin procesarse
+	// (no son rechazos por contenido). DepthExceeded y BudgetExhausted desglosan el
+	// total con los motivos cerrados de procedencia (06 §4).
+	Truncated       int `json:"truncated,omitempty"`
+	DepthExceeded   int `json:"depth_exceeded,omitempty"`
+	BudgetExhausted int `json:"budget_exhausted,omitempty"`
 }
 
 // RunReport es el informe determinista de la corrida. No contiene credenciales ni
@@ -182,12 +194,25 @@ type RunReport struct {
 	Sources    []SourceReport    `json:"sources"`
 	// Rejected cuenta referencias descartadas por una causa nombrada (procedencia
 	// `rejected` con motivo). Nunca hay descartes silenciosos.
-	Rejected int          `json:"rejected,omitempty"`
-	Budget   BudgetReport `json:"budget"`
-	Totals   TotalsReport `json:"totals"`
+	Rejected int `json:"rejected,omitempty"`
+	// Truncated cuenta referencias/candidatos omitidos por límites sin procesarse
+	// (verdict `discarded` en procedencia, motivos `depth_exceeded` y
+	// `budget_exhausted`). Se mantiene separado de Rejected para no confundir lo no
+	// procesado con un rechazo por contenido o invalidez.
+	Truncated       int          `json:"truncated,omitempty"`
+	DepthExceeded   int          `json:"depth_exceeded,omitempty"`
+	BudgetExhausted int          `json:"budget_exhausted,omitempty"`
+	Budget          BudgetReport `json:"budget"`
+	Totals          TotalsReport `json:"totals"`
 }
 
 const reportVersion = 1
+
+// maxDetailedLimitDiscards acota cuántos registros individuales de procedencia se
+// escriben por motivo de truncamiento en una corrida. Más allá del tope, el conteo
+// completo se conserva en el informe y en un registro resumen con el motivo, sin
+// crecimiento ilimitado de disco/memoria.
+const maxDetailedLimitDiscards = 256
 
 // errAllProvidersFailed marca que hubo proveedores consultados y todos fallaron.
 var ErrAllProvidersFailed = errors.New("todos los proveedores consultados fallaron")
@@ -334,19 +359,22 @@ func Run(ctx context.Context, opt RunOptions) (RunReport, error) {
 	}
 
 	state := &runState{
-		opt:      opt,
-		rep:      &rep,
-		now:      now,
-		crawler:  crawler,
-		frontier: frontier,
-		prov:     provStore,
-		runDir:   runDir,
-		seed:     retrySeed,
-		seenCand: map[string]struct{}{},
-		queued:   map[string]struct{}{},
-		hosts:    map[string]struct{}{},
-		perHost:  map[string]int{},
-		perProv:  map[ProviderID]int{},
+		opt:           opt,
+		rep:           &rep,
+		now:           now,
+		crawler:       crawler,
+		frontier:      frontier,
+		prov:          provStore,
+		runDir:        runDir,
+		seed:          retrySeed,
+		seenCand:      map[string]struct{}{},
+		queued:        map[string]struct{}{},
+		hosts:         map[string]struct{}{},
+		perHost:       map[string]int{},
+		perProv:       map[ProviderID]int{},
+		limitDetail:   map[Reason]int{},
+		limitOverflow: map[Reason]int{},
+		settled:       map[string]struct{}{},
 	}
 
 	queries := GenerateQueries(opt.Seeds, opt.Settings.MaxCandidates)
@@ -408,7 +436,8 @@ func Run(ctx context.Context, opt RunOptions) (RunReport, error) {
 			for _, cand := range page.Candidates {
 				cand.Provider = p.ID()
 				if len(rep.Candidates) >= opt.Settings.MaxCandidates {
-					break
+					state.discardByLimit(cand.URL, p.ID(), q.ID, 0, ReasonBudgetExhausted, "provider_candidate")
+					continue
 				}
 				expanded, xerr := state.expandRepository(runCtx, p, cand, q.ID)
 				if xerr != nil {
@@ -445,6 +474,7 @@ func Run(ctx context.Context, opt RunOptions) (RunReport, error) {
 		return finishRun(state, rep, err)
 	}
 
+	state.flushTruncationSummaries()
 	rep.Totals = totalsOf(rep)
 	// La cancelación antes de publicar no deja un informe a medias: el rename
 	// atómico es el punto de commit y una corrida cancelada no publica.
@@ -470,6 +500,7 @@ func finishProvider(pr ProviderReport, failed bool) ProviderReport {
 }
 
 func finishRun(state *runState, rep RunReport, cause error) (RunReport, error) {
+	state.flushTruncationSummaries()
 	rep.Totals = totalsOf(rep)
 	// Una cancelación o plazo no publica: no hay punto de commit y el llamador
 	// reporta cancelación. Los demás fallos sí conservan el informe parcial.
@@ -500,6 +531,9 @@ func totalsOf(rep RunReport) TotalsReport {
 		Repositories:      repositories,
 		ChannelsExtracted: extracted,
 		Rejected:          rep.Rejected,
+		Truncated:         rep.Truncated,
+		DepthExceeded:     rep.DepthExceeded,
+		BudgetExhausted:   rep.BudgetExhausted,
 	}
 }
 
@@ -568,25 +602,31 @@ type queueItem struct {
 }
 
 type runState struct {
-	opt      RunOptions
-	rep      *RunReport
-	now      func() time.Time
-	crawler  *Crawler
-	frontier *Frontier
-	prov     *ProvenanceStore
-	runDir   string
-	seed     int64
-	seenCand map[string]struct{}
-	queued   map[string]struct{}
-	queue    []queueItem
-	seenDoc  int
-	hosts    map[string]struct{}
-	perHost  map[string]int
-	perProv  map[ProviderID]int
-	seq      int
-	channels int
-	repos    int
-	budget   bool
+	opt           RunOptions
+	rep           *RunReport
+	now           func() time.Time
+	crawler       *Crawler
+	frontier      *Frontier
+	prov          *ProvenanceStore
+	runDir        string
+	seed          int64
+	seenCand      map[string]struct{}
+	queued        map[string]struct{}
+	queue         []queueItem
+	seenDoc       int
+	hosts         map[string]struct{}
+	perHost       map[string]int
+	perProv       map[ProviderID]int
+	seq           int
+	channels      int
+	repos         int
+	budget        bool
+	limitDetail   map[Reason]int
+	limitOverflow map[Reason]int
+	// settled guarda las huellas canónicas ya resueltas (seguidas o rechazadas) y
+	// las truncadas, para que un mismo sujeto no se cuente dos veces ni se
+	// sobrescriba un desenlace previo al registrar un truncamiento.
+	settled map[string]struct{}
 }
 
 // admit valida un candidato, lo registra y lo encola. No descarga: el crawl ocurre
@@ -690,6 +730,7 @@ func (s *runState) expandRepository(ctx context.Context, p Provider, cand Candid
 		return false, nil
 	}
 	s.repos++
+	candIdx := len(s.rep.Candidates)
 	s.rep.Candidates = append(s.rep.Candidates, CandidateReport{
 		URL:      contract.Redact(cand.URL),
 		Provider: cand.Provider,
@@ -712,16 +753,128 @@ func (s *runState) expandRepository(ctx context.Context, p Provider, cand Candid
 	}); err == nil {
 		_, _, _ = s.prov.Record(rec)
 	}
+	treeTruncated := 0
 	for _, f := range files {
-		if len(s.rep.Candidates) >= s.opt.Settings.MaxCandidates {
-			break
-		}
 		f.Provider = cand.Provider
+		if len(s.rep.Candidates) >= s.opt.Settings.MaxCandidates {
+			if s.discardByLimit(f.URL, cand.Provider, query, 0, ReasonBudgetExhausted, "repository_file") {
+				treeTruncated++
+			}
+			continue
+		}
 		if err := s.admit(ctx, f, cand.Provider, query, 0); err != nil {
+			if treeTruncated > 0 {
+				s.rep.Candidates[candIdx].TreeTruncated = treeTruncated
+			}
 			return true, err
 		}
 	}
+	if treeTruncated > 0 {
+		s.rep.Candidates[candIdx].TreeTruncated = treeTruncated
+	}
 	return true, nil
+}
+
+// discardByLimit registra una referencia o candidato omitido por un límite de la
+// corrida sin procesarlo. Actualiza los contadores tipados del informe (separados
+// de Rejected para no confundirlo con un rechazo por contenido) y deja en
+// procedencia un registro `discarded` con el motivo cerrado y la URL redactada. El
+// detalle por elemento está acotado; al superar el tope se conserva el conteo total
+// y se emite un resumen de procedencia con el mismo motivo. Devuelve false si el
+// sujeto ya tenía un desenlace en esta corrida: no se duplica ni se sobrescribe.
+func (s *runState) discardByLimit(rawURL string, provider ProviderID, query QueryID, depth int, reason Reason, origin string) bool {
+	switch reason {
+	case ReasonDepthExceeded, ReasonBudgetExhausted:
+	default:
+		return false
+	}
+	fp := canonicalFingerprint(rawURL)
+	if _, done := s.settled[fp]; done {
+		return false
+	}
+	s.settled[fp] = struct{}{}
+	switch reason {
+	case ReasonDepthExceeded:
+		s.rep.DepthExceeded++
+	case ReasonBudgetExhausted:
+		s.rep.BudgetExhausted++
+	}
+	s.rep.Truncated++
+	if s.limitDetail == nil {
+		s.limitDetail = map[Reason]int{}
+	}
+	if s.limitOverflow == nil {
+		s.limitOverflow = map[Reason]int{}
+	}
+	if s.limitDetail[reason] >= maxDetailedLimitDiscards {
+		s.limitOverflow[reason]++
+		return true
+	}
+	s.limitDetail[reason]++
+	s.seq++
+	if rec, err := NewRecord(RecordInput{
+		ID:          fmt.Sprintf("limit-%d", s.seq),
+		SubjectKind: SubjectCandidate,
+		SubjectID:   contract.Fingerprint(rawURL),
+		ProviderID:  string(provider),
+		QueryID:     string(query),
+		Depth:       depth,
+		RawURL:      rawURL,
+		Verdict:     VerdictDiscarded,
+		Reason:      reason,
+		Evidence:    map[string]string{"stage": origin},
+		RunID:       s.rep.RunID,
+		Now:         s.now(),
+	}); err == nil {
+		_, _, _ = s.prov.Record(rec)
+	}
+	return true
+}
+
+// canonicalFingerprint calcula la huella de la forma canónica cuando la URL es
+// canónica; si no lo es, usa la forma raw. Sirve para reconocer el mismo sujeto sin
+// alterar el SubjectID que ya persiste la procedencia.
+func canonicalFingerprint(rawURL string) string {
+	if canonical, ce := CanonicalKey(rawURL); ce == nil {
+		return contract.Fingerprint(canonical)
+	}
+	return contract.Fingerprint(rawURL)
+}
+
+// flushTruncationSummaries escribe en procedencia, por motivo, el conteo total de
+// truncamientos cuando el detalle individual superó el tope operativo. Sin esto el
+// resumen del informe perdería la procedencia de los elementos no detallados.
+func (s *runState) flushTruncationSummaries() {
+	if s.prov == nil {
+		return
+	}
+	for _, reason := range []Reason{ReasonDepthExceeded, ReasonBudgetExhausted} {
+		overflow := s.limitOverflow[reason]
+		if overflow <= 0 {
+			continue
+		}
+		total := s.limitDetail[reason] + overflow
+		s.seq++
+		if rec, err := NewRecord(RecordInput{
+			ID:          fmt.Sprintf("limit-summary-%d", s.seq),
+			SubjectKind: SubjectCandidate,
+			SubjectID:   contract.Fingerprint("limit-summary:" + string(reason)),
+			Verdict:     VerdictDiscarded,
+			Reason:      reason,
+			Evidence: map[string]string{
+				"stage":             "limit_summary",
+				"omitted_total":     fmt.Sprintf("%d", total),
+				"omitted_unwritten": fmt.Sprintf("%d", overflow),
+			},
+			RunID: s.rep.RunID,
+			Now:   s.now(),
+		}); err == nil {
+			_, _, _ = s.prov.Record(rec)
+		}
+		// El resumen se escribe una sola vez aunque finishRun y el cierre normal
+		// compartan el flush.
+		s.limitOverflow[reason] = 0
+	}
 }
 
 // reject registra una referencia descartada con su motivo tipado (06 §4) y la cuenta
@@ -741,6 +894,7 @@ func (s *runState) reject(rawURL string, provider ProviderID, query QueryID, dep
 		}
 	}
 	s.rep.Rejected++
+	s.settled[canonicalFingerprint(rawURL)] = struct{}{}
 	s.seq++
 	evidence := map[string]string{}
 	if ce != nil && ce.Code != "" {
@@ -790,6 +944,8 @@ func (s *runState) noteCandidate(cand Candidate, query QueryID, evidence map[str
 // solo en esta corrida; --resume reconsulta los proveedores y salta las tareas que ya
 // alcanzaron un estado terminal.
 func (s *runState) enqueue(canonical string, depth int, provider ProviderID, query QueryID, host string) error {
+	// La referencia queda seguida: no puede contarse después como truncada.
+	s.settled[contract.Fingerprint(canonical)] = struct{}{}
 	rec, err := s.frontier.Enqueue(canonical, depth)
 	if err != nil {
 		return err
@@ -954,6 +1110,7 @@ func (s *runState) consumeDocument(item queueItem, res CrawlResult) error {
 		s.perProv[item.provider]++
 	}
 	s.perHost[item.host]++
+	docIdx := len(s.rep.Documents)
 	s.rep.Documents = append(s.rep.Documents, DocumentReport{
 		URL:        contract.Redact(doc.FinalURL),
 		SHA256:     doc.SHA256,
@@ -984,7 +1141,12 @@ func (s *runState) consumeDocument(item queueItem, res CrawlResult) error {
 	}
 	for _, ref := range sortedReferences(ext.References) {
 		if item.depth >= s.opt.Settings.MaxDepth {
-			break
+			// Algunas referencias quedan fuera por profundidad: cada una se registra
+			// como descarte por límite con su motivo tipado, nunca en silencio.
+			if s.discardByLimit(ref.URL, item.provider, item.query, item.depth+1, ReasonDepthExceeded, "reference_depth") {
+				s.rep.Documents[docIdx].ReferencesOmitted++
+			}
+			continue
 		}
 		childCanonical, ce := CanonicalKey(ref.URL)
 		if ce != nil {

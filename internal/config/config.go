@@ -51,7 +51,50 @@ type Config struct {
 	// Discovery es el grupo `discovery.*` (08 §1.4). Solo lo consume `discover`;
 	// `scan`, `xtream` y `version` no lo leen ni cambian por su presencia.
 	Discovery Discovery `json:"discovery"`
+	// Storage configures the optional SQLite catalog index (D-A3, D-A6). It is a
+	// closed schema section: unknown keys are rejected like the rest of Config.
+	Storage Storage `json:"storage"`
+	// Health configures the bounded, CLI-invoked health monitor (D-A7).
+	Health Health `json:"health"`
+	// EPG configures the XMLTV extension and its conservative matching (D-A9).
+	EPG EPG `json:"epg"`
 }
+
+// EPG configures bounded XMLTV import and channel matching. It never changes
+// validation state or export eligibility.
+type EPG struct {
+	MaxChannels     int     `json:"max_channels"`
+	MaxProgrammes   int     `json:"max_programmes"`
+	MaxFieldBytes   int     `json:"max_field_bytes"`
+	RetentionDays   int     `json:"retention_days"`
+	MatchByName     bool    `json:"match_by_name"`
+	MatchConfidence float64 `json:"match_confidence"`
+}
+
+const (
+	DefaultEPGMaxChannels     = 10000
+	DefaultEPGMaxProgrammes   = 100000
+	DefaultEPGMaxFieldBytes   = 512
+	DefaultEPGRetentionDays   = 7
+	DefaultEPGMatchByName     = true
+	DefaultEPGMatchConfidence = 0.8
+)
+
+// Health configures the bounded health monitor. Health never changes
+// contract.State or the D5 export matrix (D-A7).
+type Health struct {
+	FailureThreshold int      `json:"failure_threshold"`
+	Window           Duration `json:"window"`
+	Limit            int      `json:"limit"`
+	Timeout          Duration `json:"timeout"`
+}
+
+const (
+	DefaultHealthFailureThreshold = 3
+	DefaultHealthWindow           = Duration(24 * time.Hour)
+	DefaultHealthLimit            = 10
+	DefaultHealthTimeout          = Duration(30 * time.Second)
+)
 
 type Detect struct {
 	MinConfidence float64 `json:"min_confidence"`
@@ -120,6 +163,15 @@ type Validation struct {
 	StabilityWindow  Duration `json:"stability_window"`
 	MinTracks        int      `json:"min_tracks"`
 	DecodeErrorRatio float64  `json:"decode_error_ratio"`
+	// DecodeSamplePackets es el tope global de paquetes de la invocación única de
+	// L4 (`-read_intervals %+#N`) (default 200).
+	DecodeSamplePackets int `json:"decode_sample_packets"`
+	// DecodeMinPackets es el mínimo de unidades computables por pista para
+	// evaluar su ratio de errores de decodificación (default 10).
+	DecodeMinPackets int `json:"decode_min_packets"`
+	// SlowStartThreshold es el TTFB máximo del intento exitoso de entrada antes
+	// de emitir play.slow_start (default 5s).
+	SlowStartThreshold Duration `json:"slow_start_threshold"`
 	// MeasureSlack es el margen añadido a la ventana de avance al medir sobre un
 	// buffer local prefetcheado (default 1s).
 	MeasureSlack Duration `json:"measure_slack"`
@@ -127,6 +179,13 @@ type Validation struct {
 
 // DefaultMeasureSlack es el margen documentado para la medición local de L5.
 const DefaultMeasureSlack Duration = Duration(time.Second)
+
+// Defaults documentados de la métrica de decodificación y del arranque lento.
+const (
+	DefaultDecodeSamplePackets int      = 200
+	DefaultDecodeMinPackets    int      = 10
+	DefaultSlowStartThreshold  Duration = Duration(5 * time.Second)
+)
 
 type Export struct {
 	IncludeWarnings bool   `json:"include_warnings"`
@@ -142,6 +201,22 @@ type Journal struct {
 type FFprobe struct {
 	Path string `json:"path"`
 }
+
+// Storage configures the SQLite catalog index. The SQLite journal mode is fixed
+// to DELETE (no WAL artifacts) and the file/directory permissions are enforced
+// by the catalog package (0600/0700).
+type Storage struct {
+	Path          string   `json:"path"`
+	BusyTimeout   Duration `json:"busy_timeout"`
+	RetentionDays int      `json:"retention_days"`
+}
+
+// Defaults for storage (D-A6).
+const (
+	DefaultStoragePath          = "catalog/scanneriptv.db"
+	DefaultStorageBusyTimeout   = Duration(5 * time.Second)
+	DefaultStorageRetentionDays = 30
+)
 
 // Default devuelve la configuración con los defaults documentados.
 func Default() Config {
@@ -182,19 +257,41 @@ func Default() Config {
 			MaxManifestSegments:  DefaultMaxManifestSegments,
 		},
 		Validation: Validation{
-			AdvanceWindow:    Duration(2 * time.Second),
-			AdvanceWindowMax: Duration(20 * time.Second),
-			AdvanceMinMedia:  Duration(1 * time.Second),
-			AdvanceMinUnits:  2,
-			StabilityWindow:  Duration(10 * time.Second),
-			MinTracks:        1,
-			DecodeErrorRatio: 0.05,
-			MeasureSlack:     DefaultMeasureSlack,
+			AdvanceWindow:       Duration(2 * time.Second),
+			AdvanceWindowMax:    Duration(20 * time.Second),
+			AdvanceMinMedia:     Duration(1 * time.Second),
+			AdvanceMinUnits:     2,
+			StabilityWindow:     Duration(10 * time.Second),
+			MinTracks:           1,
+			DecodeErrorRatio:    0.05,
+			DecodeSamplePackets: DefaultDecodeSamplePackets,
+			DecodeMinPackets:    DefaultDecodeMinPackets,
+			SlowStartThreshold:  DefaultSlowStartThreshold,
+			MeasureSlack:        DefaultMeasureSlack,
 		},
 		Export:    Export{IncludeWarnings: false, Output: "ListaIPTV.m3u"},
 		Journal:   Journal{Dir: "runs", KeepRuns: 5, State: false},
 		FFprobe:   FFprobe{Path: "ffprobe"},
 		Discovery: defaultDiscovery(),
+		Storage: Storage{
+			Path:          DefaultStoragePath,
+			BusyTimeout:   DefaultStorageBusyTimeout,
+			RetentionDays: DefaultStorageRetentionDays,
+		},
+		Health: Health{
+			FailureThreshold: DefaultHealthFailureThreshold,
+			Window:           DefaultHealthWindow,
+			Limit:            DefaultHealthLimit,
+			Timeout:          DefaultHealthTimeout,
+		},
+		EPG: EPG{
+			MaxChannels:     DefaultEPGMaxChannels,
+			MaxProgrammes:   DefaultEPGMaxProgrammes,
+			MaxFieldBytes:   DefaultEPGMaxFieldBytes,
+			RetentionDays:   DefaultEPGRetentionDays,
+			MatchByName:     DefaultEPGMatchByName,
+			MatchConfidence: DefaultEPGMatchConfidence,
+		},
 	}
 }
 
@@ -355,6 +452,28 @@ func (c Config) Validate() error {
 	if c.Validation.DecodeErrorRatio < 0 || c.Validation.DecodeErrorRatio > 1 {
 		return fail("validate", "decode_error_ratio", c.Validation.DecodeErrorRatio, "rango 0–1")
 	}
+	if c.Validation.DecodeSamplePackets < 50 || c.Validation.DecodeSamplePackets > 300 {
+		return fail("validate", "decode_sample_packets", c.Validation.DecodeSamplePackets, "rango 50–300")
+	}
+	if c.Limits.ProbeOutputBytes < 1024*int64(c.Validation.DecodeSamplePackets) {
+		return fail("limits", "probe_output_bytes", c.Limits.ProbeOutputBytes,
+			"debe ser ≥ 1024 × validate.decode_sample_packets")
+	}
+	if c.Validation.DecodeMinPackets < 5 || c.Validation.DecodeMinPackets > c.Validation.DecodeSamplePackets {
+		return fail("validate", "decode_min_packets", c.Validation.DecodeMinPackets,
+			"rango 5–validate.decode_sample_packets")
+	}
+	if d(c.Validation.SlowStartThreshold) <= 0 {
+		return fail("validate", "slow_start_threshold", d(c.Validation.SlowStartThreshold), "debe ser > 0")
+	}
+	sniffBudget := d(c.Transport.ReadTimeout)
+	if total < sniffBudget {
+		sniffBudget = total
+	}
+	if d(c.Validation.SlowStartThreshold) >= sniffBudget {
+		return fail("validate", "slow_start_threshold", d(c.Validation.SlowStartThreshold),
+			"debe ser < min(transport.read_timeout, retry.total_timeout)")
+	}
 	if err := pos("validate", "measure_slack", d(c.Validation.MeasureSlack)); err != nil {
 		return err
 	}
@@ -372,6 +491,42 @@ func (c Config) Validate() error {
 	}
 	if err := c.Discovery.validate(); err != nil {
 		return err
+	}
+	if strings.TrimSpace(c.Storage.Path) == "" {
+		return fail("storage", "path", c.Storage.Path, "cannot be empty")
+	}
+	if d(c.Storage.BusyTimeout) <= 0 || d(c.Storage.BusyTimeout) > time.Minute {
+		return fail("storage", "busy_timeout", c.Storage.BusyTimeout, "range (0s, 60s]")
+	}
+	if c.Storage.RetentionDays < 1 || c.Storage.RetentionDays > 3650 {
+		return fail("storage", "retention_days", c.Storage.RetentionDays, "range 1–3650")
+	}
+	if c.Health.FailureThreshold < 1 || c.Health.FailureThreshold > 100 {
+		return fail("health", "failure_threshold", c.Health.FailureThreshold, "range 1–100")
+	}
+	if d(c.Health.Window) <= 0 || d(c.Health.Window) > 30*24*time.Hour {
+		return fail("health", "window", c.Health.Window, "range (0s, 720h]")
+	}
+	if c.Health.Limit < 1 || c.Health.Limit > 10000 {
+		return fail("health", "limit", c.Health.Limit, "range 1–10000")
+	}
+	if d(c.Health.Timeout) <= 0 || d(c.Health.Timeout) > 10*time.Minute {
+		return fail("health", "timeout", c.Health.Timeout, "range (0s, 10m]")
+	}
+	if c.EPG.MaxChannels < 1 || c.EPG.MaxChannels > 1000000 {
+		return fail("epg", "max_channels", c.EPG.MaxChannels, "range 1–1000000")
+	}
+	if c.EPG.MaxProgrammes < 1 || c.EPG.MaxProgrammes > 10000000 {
+		return fail("epg", "max_programmes", c.EPG.MaxProgrammes, "range 1–10000000")
+	}
+	if c.EPG.MaxFieldBytes < 16 || c.EPG.MaxFieldBytes > 4096 {
+		return fail("epg", "max_field_bytes", c.EPG.MaxFieldBytes, "range 16–4096")
+	}
+	if c.EPG.RetentionDays < 1 || c.EPG.RetentionDays > 365 {
+		return fail("epg", "retention_days", c.EPG.RetentionDays, "range 1–365")
+	}
+	if c.EPG.MatchConfidence < 0 || c.EPG.MatchConfidence > 1 {
+		return fail("epg", "match_confidence", c.EPG.MatchConfidence, "range 0–1")
 	}
 	return nil
 }

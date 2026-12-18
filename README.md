@@ -432,6 +432,10 @@ completa. `--strict-sources` convierte esa situación en fallo sin artefacto (sa
 - Se conserva un `fingerprint` SHA-256 de la URL efectiva para trazabilidad, nunca la URL completa.
 - El artefacto de salida conserva la URL íntegra y sus cabeceras: es lo que el reproductor necesita. La
   redacción no se aplica al M3U publicado.
+- **Excepción operativa D6 ratificada (D-A4):** el índice SQLite local puede guardar la URL completa solo
+  en `channel_endpoints` (archivo 0600, directorio 0700), tratada como equivalente al M3U de reproducción.
+  Journal, frontier, provenance, resúmenes y manifiestos siguen redactados por denegación; la base no es
+  fuente de verdad y puede reconstruirse desde los JSONL.
 - Protección SSRF: rechazo de hosts privados/loopback/link-local y redirecciones hacia ellos, validación de
   esquema, tamaño y tipo de contenido, límite de descargas y segmentos. La única excepción es
   `transport.allow_loopback: true` en un archivo de configuración de pruebas locales; no existe flag de CLI
@@ -460,7 +464,7 @@ análisis completo —alternativas, ventajas, compatibilidad, evidencia, riesgos
 | D3 | **ffprobe externo solo en L4** | Cubre HLS/DASH/TS sin reimplementar demuxers; 240 ms/30 MB obligan a reservarlo | Ratificada |
 | D4 | DASH: validación de manifiesto + ffprobe, no cliente completo | Cubre "¿reproduce?" sin construir un cliente DASH; DRM → NO COMPATIBLE | Ratificada |
 | D5 | **Solo `FUNCIONAL` por defecto**; `--include-warnings` añade advertencias; `--strict` anula la configuración | El usuario excluye advertencias del umbral predeterminado; solo las de clase `playback` rebajan el estado | Ratificada (invertida) |
-| D6 | Historial en JSONL; sin URLs completas, solo huella y URL redactada | Cero dependencias y protección de credenciales (R11) | Ratificada |
+| D6 | Historial en JSONL; sin URLs completas, solo huella y URL redactada; excepción operativa D-A4 para `channel_endpoints` en SQLite 0600 | Protección de credenciales (R11) con índice reconstruible para exportación | Ratificada con excepción documentada |
 | D7 | Binario estático + `make build/test/lint/bench` | Instalación reproducible sin contenedores ni venv | Ratificada |
 | D8 | W3U **no soportado** hasta tener spec o muestras | Sin evidencia verificable (búsqueda web 402); implementarlo sería violar R2 | Ratificada como no soportado |
 
@@ -715,29 +719,73 @@ Evidencia: `internal/e2e/*_test.go` con medios reales generados por `ffmpeg` en 
 
 ## 15. Criterios de aceptación (`R18`)
 
-Ninguno se marca sin evidencia reproducible.
+Ninguno se marca sin evidencia reproducible. La evidencia citada es la suite local
+(`CGO_ENABLED=0 go test ./... -count=1`, `go vet ./...`; detalle en §19.1 y en
+`docs/auditoria/INFORME-FINAL-AUDITORIA.md` §2, §5–§7) o una corrida real documentada.
 
-- [ ] A1 Ejecuta localmente en el Ubuntu de Termux
-- [ ] A2 Detecta formatos por contenido, no por extensión
-- [ ] A3 Acepta M3U y M3U8, extendidas, y distingue manifiestos HLS
+- [x] A1 Ejecuta localmente en el Ubuntu de Termux — `go version go1.27.4 android/arm64`, `make build`
+  y suite completa en verde; entorno medido en §19 y en el informe de auditoría §1.
+- [x] A2 Detecta formatos por contenido, no por extensión — `internal/detect`:
+  `TestDetectExtensionIsOnlyAHint`, `TestDetectMPEGTS`, `TestDetectHLSMasterAndMedia`,
+  `TestDetectDASHAndXMLTV`; `TestInspectHonorsConfiguredSniffForHLSMaster`.
+- [x] A3 Acepta M3U y M3U8, extendidas, y distingue manifiestos HLS — `internal/m3u`:
+  `TestParseQuotedAttrs`, `TestDirectiveRoundTripAndClasses`, `TestOutputContractFixtureRoundTrip`;
+  `internal/adapters/hls` y `TestFlowA_M3UFunctionalHLS` (`internal/e2e`).
 - [x] A4 W3U se clasifica como **formato no soportado** con motivo explícito (sin adaptador): no condiciona
-  el cierre; un catálogo JSON es un requisito distinto y no se confunde con W3U
+  el cierre; un catálogo JSON es un requisito distinto y no se confunde con W3U — `internal/adapters/w3u`:
+  `TestCurrentReportsUnsupportedFormat`, `TestUnsupportedErrorIsUnsupported`,
+  `TestCurrentReportsUnsupportedFormatNoGate`.
 - [x] A5 Acepta URLs remotas HTTP/S y Xtream (probado localmente con servidores de prueba propios,
   `internal/source`, `internal/adapters/xtream`); portales adicionales solo con soporte verificado. La
-  ejecución contra fuentes externas autorizadas queda a cargo del operador y no se infiere de A-D1/A-D7/A-D8.
-- [ ] A6 Distingue listas, manifiestos HLS/DASH, medios TS y XMLTV
-- [ ] A7 Analiza y normaliza metadatos sin romper la reproducción
-- [ ] A8 Valida contenido multimedia, no solo conectividad
-- [ ] A9 Distingue fallos temporales de permanentes
-- [ ] A10 Implementa reintentos y límites seguros
-- [ ] A11 Procesa listas grandes con consumo controlado
-- [ ] A12 Genera M3U extendido UTF-8 con escritura atómica
-- [ ] A13 Exporta M3U8 equivalente y otros formatos solo si están implementados y probados
-- [ ] A14 Mantiene XMLTV/EPG como archivo auxiliar separado
-- [ ] A15 El archivo final contiene solo canales que superaron el criterio de validación
-- [ ] A18 Pruebas automatizadas e integración ejecutadas y documentadas
-- [ ] A19 Sin dependencia de otro proyecto y sin modificar aplicaciones externas
-- [ ] A20 Sin defectos críticos ocultos ni capacidades declaradas sin evidencia
+  ejecución contra fuentes externas autorizadas queda a cargo del operador y no se infiere de A-D1/A-D7/A-D8 —
+  `TestGetReturnsBodyAndFinalURL`, `TestFlowF_XtreamLocal`, `TestGetLoopbackBlockedByDefault`.
+- [x] A6 Distingue listas, manifiestos HLS/DASH, medios TS y XMLTV — `TestDetectPlaylist`,
+  `TestDetectHLSMasterAndMedia`, `TestDetectDASHAndXMLTV`, `TestDetectMPEGTS`, `TestDetectDirectContainers`;
+  `TestInspectDASHRecordsSegmentResourceEvidence`.
+- [x] A7 Analiza y normaliza metadatos sin romper la reproducción — `TestMetadataWarningsNeverDegrade`,
+  `TestMetadataWarningsDoNotAffectState`, `TestFlowG_XMLTVMetadataWarnings`, `TestParseAttrsPreservesOrderAndDuplicates`.
+- [x] A8 Valida contenido multimedia, no solo conectividad — L5 con parser propio:
+  `TestMeasureTSAdvances`, `TestMeasureFMP4Advances`, `TestFlowA_M3UFunctionalHLS`,
+  `TestPlaySlowStart`; corrida real con `advance.ok` en el informe de descubrimiento 2026-12-15.
+- [x] A9 Distingue fallos temporales de permanentes — `TestGetStatusClassification`,
+  `TestRetryPolicyRetriesTransientThenSucceeds`, `TestRevalidateNetworkFailureIsUnstable`,
+  `TestPlaySegmentRetryRecovered`.
+- [x] A10 Implementa reintentos y límites seguros — `TestGetRespectsRetryAfter`,
+  `TestRetryPolicyStopsWhenTotalTimeoutExceededByRetryAfter`, `TestGetSniffBoundedInfiniteStreamDoesNotBlock`,
+  `TestLocalGetRejectsMissingLimit`, `TestRedirectCrossOriginStripsSensitiveHeaders`.
+- [x] A11 Procesa listas grandes con consumo controlado — evidencia real de 100.000 entradas con el motor
+  de producción: `m3u.Parse` 1.201 ms y `m3u.Verify` 754 ms, 100.000/100.000 entradas, 0 descartes, RSS
+  19.112 KB → 260.960 KB sin OOM; tope global de `ffprobe` verificado con 8 llamadas reales y concurrencia
+  máxima 2 (`MaxProcs=2`); cola por host y cancelación cubiertas por `internal/jobs`. Detalle y comandos en
+  `docs/auditoria/2026-12-18-aceptacion-global-cierre-a11-a20.md`. La prueba valida procesamiento y consumo,
+  **no** 100.000 canales validados con L4/L5. Riesgo residual: no hay techo RSS numérico normado.
+- [x] A12 Genera M3U extendido UTF-8 con escritura atómica — `TestWriterOrdersBySeq`,
+  `TestVerifyRejectsBadArtifacts`, `TestPublishWritesAndVerifies`,
+  `TestPublishVerifyFailureKeepsDestination`, `TestPublishAtomicUnderConcurrentWritersAndReaders`,
+  `TestPublishContextCancelImmediatelyBeforeRenameKeepsDestination`.
+- [x] A13 Exporta M3U8 equivalente y otros formatos solo si están implementados y probados —
+  `TestOutputContractFixtureRoundTrip`, `TestRoundTripEXTINF`, `TestCRLFAndBlankLines`; no se declara
+  ningún otro formato de exportación.
+- [x] A14 Mantiene XMLTV/EPG como archivo auxiliar separado — `internal/epg`:
+  `TestParseValidGuide`, `TestParseRejectsWrongRoot`, `TestParseRejectsExceededLimit`;
+  `TestFlowG_XMLTVMetadataWarnings`.
+- [x] A15 El archivo final contiene solo canales que superaron el criterio de validación — `TestD5ExportMatrix`,
+  `TestRunPublishesFunctionalAndClassifiesFailures`, `TestRunWithoutExportableFailsAndPublishesNothing`,
+  `TestDRMDirectiveNeverExported`.
+- [x] A18 Pruebas automatizadas e integración ejecutadas y documentadas — `go test ./... -count=1` y
+  `go vet ./...` en verde (informe de auditoría §2: 413 `PASS`, 0 `FAIL`, 2 `SKIP` de red real);
+  `internal/e2e` cubre flujos HLS/fMP4/DASH/Xtream/XMLTV y D5. `-race` está bloqueado por entorno en
+  `android/arm64` y se ejecuta en CI Linux (`.github/workflows/race.yml`), documentado en §19.1.
+- [x] A19 Sin dependencia de otro proyecto ni modificación de aplicaciones externas — `go.mod` declara
+  `golang.org/x/net`, `golang.org/x/text` (indirecta) y `modernc.org/sqlite` (índice local puro Go, decisión
+  D-A3), sin reproductores ni servicios externos; reproducible con `cat go.mod`.
+- [x] A20 Sin defectos críticos ocultos ni capacidades declaradas sin evidencia — **aceptado por el owner
+  como `ACCEPTED_WITH_DOCUMENTED_LIMITATION`** (`docs/auditoria/2026-12-18-aceptacion-global-cierre-a11-a20.md`).
+  DEF-04 quedó corregido y verificado; N1–N4 ratificados; CA-01 y CA-08 en PASS con evidencia experimental
+  nueva; CA-04 permanece **`PARTIAL JUSTIFICADO`**: no se demostró defecto de producción, 11 subcasos
+  unitarios PASS y no fue posible un fixture real legítimo con flag `D` ni confirmación independiente del
+  límite exacto de 1 ms. Riesgo residual: flag `D` y tolerancia respaldados solo por pruebas unitarias.
+  No se falseó evidencia ni se modificó el contrato para ocultar la limitación.
 
 ### 15.1 Criterios de descubrimiento (v2)
 
@@ -929,3 +977,44 @@ diseño. `BenchmarkParseLargePlaylist` y `BenchmarkVerifyOutput` se conservan si
 - **Responsabilidad del usuario.** ScannerIPTV no certifica titularidad, licencias ni autorización legal de
   las listas públicas. La exportación se rige solo por D5/L5; el usuario verifica las leyes y condiciones de
   sus proveedores antes de usar o redistribuir el resultado.
+
+## 20. Producto ampliado — índice, salud, EPG y exportación
+
+Las decisiones D-A1…D-A10 están ratificadas en
+`docs/auditoria/2026-12-18-decisiones-arquitectonicas.md`. La ampliación es aditiva: `scan`, `xtream` y
+`discover` conservan su comportamiento y D5/L5 no cambian.
+
+| Subcomando | Función |
+|---|---|
+| `iptvscan catalog init` | Crea el índice SQLite (`catalog/scanneriptv.db`, 0600/0700, `user_version=2`). |
+| `iptvscan catalog import --dir <corrida>` | Proyecta journal/discovery JSONL de forma idempotente (URLs redactadas). |
+| `iptvscan catalog project --input <ruta|URL>` | Proyecta una fuente en vivo con el validador real y guarda la URL completa en `channel_endpoints` (requerido para `health` y `export`). |
+| `iptvscan catalog prune` | Aplica la retención configurada a observaciones y health checks. |
+| `iptvscan catalog query (channels|observations|counts|integrity)` | Consultas de solo lectura; URLs redactadas. |
+| `iptvscan health run [--limit N]` | Lote acotado de revalidaciones L0–L5 sobre el catálogo; escribe `health_checks`. |
+| `iptvscan health query [--channel <id>]` | Historial de salud; nunca muestra URLs completas. |
+| `iptvscan epg import --file <guia.xmltv>` | Importa canales y programas XMLTV con topes y retention. |
+| `iptvscan epg match` | Asocia canales por `tvg-id` exacto o nombre normalizado con confianza. |
+| `iptvscan epg query [--channel <id>] [--from …] [--to …]` | Consulta programas por ventana temporal. |
+| `iptvscan export --from-catalog [--output …] [--include-warnings|--strict] [--use-health] [--epg-required] [--group …]` | Planificador opt-in: aplica D5, filtros explícitos, publicación atómica y manifiesto redactado. |
+
+Nuevas secciones de configuración (esquema cerrado, validadas por `config.Validate`):
+
+- `storage.path` (default `catalog/scanneriptv.db`), `storage.busy_timeout` (`5s`), `storage.retention_days` (`30`). Motor `modernc.org/sqlite`, puro Go, `CGO_ENABLED=0`, modo `DELETE` (sin WAL).
+- `health.failure_threshold` (`3`), `health.window` (`24h`), `health.limit` (`10`), `health.timeout` (`30s`). La salud tiene enum propio y nunca sobrescribe `contract.State`.
+- `epg.max_channels` (`10000`), `epg.max_programmes` (`100000`), `epg.max_field_bytes` (`512`), `epg.retention_days` (`7`), `epg.match_by_name` (`true`), `epg.match_confidence` (`0.8`).
+
+D6 se mantiene para journal, frontier, provenance y manifiestos: todos redactan por denegación. La única
+excepción ratificada (D-A4) es `channel_endpoints.url` en SQLite, con permisos 0600, equivalente al M3U de
+reproducción; la base es reconstruible desde los JSONL y no es fuente de verdad.
+
+`catalog project` es obligatorio antes de `health run` o `export --from-catalog` cuando el catálogo se
+construyó con `catalog import`: los JSONL están redactados por D6. La proyección en vivo conserva
+atributos `#EXTINF` y directivas de metadatos/comentario; las directivas de transporte (`#EXTVLCOPT`,
+`#EXTHTTP`) no se persisten para no almacenar credenciales. Para canales que las requieran use `scan`.
+
+Guía operativa completa: [`docs/usuario/manual.md`](docs/usuario/manual.md).
+
+Verificación: `CGO_ENABLED=0 go test ./... -count=1` cubre `internal/catalog`, `internal/health`,
+`internal/epg` y `internal/exportplan`; el paquete `catalog` usa SQLite real en `t.TempDir()`, `health`
+usa el validador real y `exportplan` verifica el M3U publicado con `m3u.Verify`.

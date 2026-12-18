@@ -1,6 +1,10 @@
 package classify
 
 import (
+	"bytes"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"scanneriptv/internal/contract"
@@ -82,6 +86,73 @@ func TestMetadataWarningsNeverDegrade(t *testing.T) {
 	}
 	if !p.Export(got) {
 		t.Fatal("functional se exporta por defecto")
+	}
+}
+
+// Los tres nombres exigidos por doc 02 §7 se mantienen como pruebas reales:
+// la auditoría DEF-06 exige que toda referencia normativa resuelva a un Test.
+func TestMetadataWarningsDoNotAffectState(t *testing.T) {
+	p := New(Options{})
+	evs := []contract.Evidence{ev(contract.LevelAdvance, true, CodeAdvanceOK)}
+	warns := []contract.Warning{
+		{Code: contract.MetaNoLogo, Class: contract.WarningMetadata},
+		{Code: contract.MetaNoEPGMatch, Class: contract.WarningMetadata},
+		{Code: contract.MetaNoGroup, Class: contract.WarningMetadata},
+		{Code: contract.MetaNoTvgName, Class: contract.WarningMetadata},
+		{Code: contract.MetaDuplicateName, Class: contract.WarningMetadata},
+		{Code: contract.MetaDuplicateURL, Class: contract.WarningMetadata},
+		{Code: contract.MetaUnusualExt, Class: contract.WarningMetadata},
+		{Code: contract.MetaNameMismatch, Class: contract.WarningMetadata},
+	}
+	got, _ := p.Classify(evs, warns, nil)
+	if got != contract.StateFunctional || !p.Export(got) {
+		t.Fatalf("los metadatos no degradan ni impiden exportar: %s", got)
+	}
+}
+
+func TestFunctionalRequiresAdvance(t *testing.T) {
+	p := New(Options{})
+	for _, tc := range []struct {
+		name string
+		evs  []contract.Evidence
+	}{
+		{"solo L4", []contract.Evidence{ev(contract.LevelProbe, true, "probe.ok")}},
+		{"L5 insuficiente", []contract.Evidence{
+			ev(contract.LevelProbe, true, "probe.ok"),
+			ev(contract.LevelAdvance, false, CodeAdvanceInsuffic),
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got, _ := p.Classify(tc.evs, nil, nil); got != contract.StateIndeterminate {
+				t.Fatalf("sin L5 el estado es indeterminate: %s", got)
+			}
+		})
+	}
+}
+
+// El código eliminado no puede reaparecer en fuentes Go. El literal se arma en
+// tiempo de ejecución para que la propia prueba no produzca un falso positivo.
+func TestWindowShortRemoved(t *testing.T) {
+	code := []byte("play." + "window_short")
+	for _, root := range []string{"..", "../../cmd"} {
+		if err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() || filepath.Ext(path) != ".go" {
+				return nil
+			}
+			b, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			if bytes.Contains(b, code) {
+				t.Errorf("%s contiene el código eliminado", path)
+			}
+			return nil
+		}); err != nil {
+			t.Fatalf("raíl %s: %v", root, err)
+		}
 	}
 }
 

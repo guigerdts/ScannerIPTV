@@ -291,6 +291,10 @@ Por defecto solo `functional`. `--include-warnings` añade `functional_with_warn
 - **Procedencia:** registro consultable de proveedor/consulta/documento/URL/relaciones, redactado (D6).
   `[IMPLEMENTADO]` (`internal/discovery/provenance.go`).
 - La deduplicación y consolidación **no** borran procedencia.
+- **Índice SQLite (`internal/catalog`, decisión D-A3/D-A4):** proyección reconstruible y consultable de
+  fuentes, canales, veredictos y procedencia; no sustituye los JSONL ni el M3U. La URL completa solo se
+  persiste en `channel_endpoints` con permisos 0600 y según la excepción operativa ratificada; el resto de
+  artefactos permanece redactado (D6). Migraciones por `user_version` e importación idempotente.
 
 ## 15. Entradas y formatos admitidos (conservado de v1)
 
@@ -313,7 +317,11 @@ trabajo.
 Debe existir progreso real (descubierto / analizando / descartado / validado) y explicación del descarte. Los
 nombres definitivos de comandos se justifican en Fase 0; esta especificación no los impone.
 
-La CLI existente (`scan`, `xtream`, `version`) se conserva para la modalidad B (`[IMPLEMENTADO]`).
+La CLI existente (`scan`, `xtream`, `version`) se conserva para la modalidad B (`[IMPLEMENTADO]`). La
+ampliación ratificada añade `catalog` (índice SQLite reconstruible), `health` (monitor acotado por lotes),
+`epg` (importación y consulta XMLTV) y `export --from-catalog` (planificador opt-in con manifiesto
+redactado). Ninguna de estas capacidades modifica D5/L5 ni la ruta clásica (`[IMPLEMENTADO]`; detalle en
+README §20 y `docs/usuario/manual.md`).
 
 ## 17. Salidas y generación
 
@@ -572,6 +580,10 @@ existente ni a cambiar D5 por conveniencia.
 | W3U | `[NO SOPORTADO]` (formato no soportado con motivo explícito; no bloquea) |
 | A5 (URLs remotas y Xtream; otros portales solo con soporte verificado) | `[IMPLEMENTADO]` en local con servidores de prueba propios; la ejecución contra fuentes externas autorizadas queda a cargo del operador y no exige reproductor externo |
 | Descubrimiento, extracción y validación reales (A-D1/A-D7/A-D8) | `[VERIFICADO]` (informe 2026-12-15: A-D1, A-D7, A-D8) |
+| Índice SQLite reconstruible (`storage.*`, `catalog`) | `[IMPLEMENTADO]` (modernc.org/sqlite, migraciones, import idempotente, D6 Opción B) |
+| Health Monitor por lotes (`health.*`, `health`) | `[IMPLEMENTADO]` (estado propio, sin daemon, sin cambio de `contract.State`) |
+| EPG/XMLTV persistente (`epg.*`, `epg`) | `[IMPLEMENTADO]` (programas en flujo, coincidencia conservadora, retención) |
+| Exportación desde catálogo (`export --from-catalog`) | `[IMPLEMENTADO]` (D5 intacto, filtros opt-in, manifiesto redactado, publicación atómica) |
 
 ## 32. Instrucción final para OpenCode
 

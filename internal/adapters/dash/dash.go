@@ -9,6 +9,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"time"
 
 	"scanneriptv/internal/apperr"
 	"scanneriptv/internal/contract"
@@ -26,8 +27,12 @@ type Representation struct {
 	BaseURL        string // base efectiva tras resolver la cadena MPD -> AdaptationSet -> Representation
 	Initialization string // segmento de inicialización ya resuelto; vacío si no se declara
 	SegmentURLs    []string
-	Timescale      uint64 // declarada por SegmentTemplate/SegmentList; 1 si no se declara, 0 si no aplica
-	DRM            bool   // la representación o su AdaptationSet declaran <ContentProtection>
+	// SegmentDurations es paralelo a SegmentURLs: duración declarada de cada
+	// segmento de media cuando el manifiesto la aporta (SegmentTimeline o
+	// SegmentList@duration). Cero significa duración desconocida.
+	SegmentDurations []time.Duration
+	Timescale        uint64 // declarada por SegmentTemplate/SegmentList; 1 si no se declara, 0 si no aplica
+	DRM              bool   // la representación o su AdaptationSet declaran <ContentProtection>
 }
 
 // Manifest es un MPD con sus representaciones aplanadas, en orden de aparición.
@@ -185,7 +190,7 @@ func applyTemplate(rep *Representation, tpl *xmlSegmentTemplate, base string) {
 	if tpl.Media == "" {
 		return
 	}
-	rep.SegmentURLs = expandTimeline(base, tpl.Media, rep, start, tpl.Timeline)
+	rep.SegmentURLs, rep.SegmentDurations = expandTimeline(base, tpl.Media, rep, start, tpl.Timeline)
 }
 
 func applyList(rep *Representation, list *xmlSegmentList, base string) {
@@ -204,6 +209,10 @@ func applyList(rep *Representation, list *xmlSegmentList, base string) {
 	if len(rep.SegmentURLs) > 0 {
 		return // el template ya enumeró la representación; no se duplican URLs
 	}
+	var segDur time.Duration
+	if d, ok := intValueOK(list.Duration); ok && d > 0 && rep.Timescale > 0 {
+		segDur = scaleDuration(d, rep.Timescale)
+	}
 	for _, item := range list.SegmentURLs {
 		if len(rep.SegmentURLs) >= maxSegmentsPerRepresentation {
 			return
@@ -213,16 +222,19 @@ func applyList(rep *Representation, list *xmlSegmentList, base string) {
 			continue
 		}
 		rep.SegmentURLs = append(rep.SegmentURLs, urlutil.Resolve(base, raw))
+		rep.SegmentDurations = append(rep.SegmentDurations, segDur)
 	}
 }
 
 // expandTimeline expande @media de un SegmentTemplate sobre su SegmentTimeline.
-// Sin timeline no se conoce la cantidad de segmentos: no se fabrican URLs.
-func expandTimeline(base, media string, rep *Representation, start int64, tl *xmlSegmentTimeline) []string {
+// Sin timeline no se conoce la cantidad de segmentos: no se fabrican URLs. Devuelve
+// URLs y duraciones paralelas; la duración de cada ocurrencia es @d / @timescale.
+func expandTimeline(base, media string, rep *Representation, start int64, tl *xmlSegmentTimeline) ([]string, []time.Duration) {
 	if tl == nil || len(tl.S) == 0 {
-		return nil
+		return nil, nil
 	}
 	var urls []string
+	var durations []time.Duration
 	var cur int64
 	timeSet := false
 	number := start
@@ -260,19 +272,32 @@ func expandTimeline(base, media string, rep *Representation, start int64, tl *xm
 		}
 		for i := int64(0); i < reps; i++ {
 			if len(urls) >= maxSegmentsPerRepresentation {
-				return urls
+				return urls, durations
 			}
 			vars := templateVars(rep.ID, rep.Bandwidth, number, cur)
 			url, ok := expandTemplate(media, vars)
 			if !ok {
-				return urls
+				return urls, durations
 			}
 			urls = append(urls, urlutil.Resolve(base, url))
+			var dur time.Duration
+			if step > 0 && rep.Timescale > 0 {
+				dur = scaleDuration(step, rep.Timescale)
+			}
+			durations = append(durations, dur)
 			cur += step
 			number++
 		}
 	}
-	return urls
+	return urls, durations
+}
+
+// scaleDuration convierte unidades de media a duración real usando el timescale.
+func scaleDuration(units int64, timescale uint64) time.Duration {
+	if units <= 0 || timescale == 0 {
+		return 0
+	}
+	return time.Duration(float64(units) * float64(time.Second) / float64(timescale))
 }
 
 // templateVars prepara las variables DASH soportadas por este parser.
@@ -444,6 +469,7 @@ type xmlS struct {
 
 type xmlSegmentList struct {
 	Timescale      string          `xml:"timescale,attr"`
+	Duration       string          `xml:"duration,attr"`
 	Initialization *xmlURLType     `xml:"Initialization"`
 	SegmentURLs    []xmlSegmentURL `xml:"SegmentURL"`
 }
