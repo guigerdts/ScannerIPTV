@@ -62,6 +62,8 @@ func Run(args []string, stdin io.Reader, stderr io.Writer) int {
 		return runHealth(args[1:], stdin, os.Stdout, stderr)
 	case "epg":
 		return runEPG(args[1:], stdin, os.Stdout, stderr)
+	case "export":
+		return runExport(args[1:], stdin, os.Stdout, stderr)
 	case "scan":
 		return runScan(args[1:], stdin, stderr)
 	case "xtream":
@@ -275,6 +277,8 @@ func usage(w io.Writer) {
   iptvscan epg import --file <guia.xmltv> [--config <json>]
   iptvscan epg match [--limit N] [--config <json>]
   iptvscan epg query [--channel <id>] [--from <RFC3339>] [--to <RFC3339>] [--limit N] [--config <json>]
+  iptvscan export --from-catalog [--output <m3u>] [--include-warnings | --strict]
+                  [--use-health] [--epg-required] [--group <nombre>] [--limit N] [--config <json>]
   iptvscan version
 
 códigos de salida: 0 artefacto publicado, 1 sin artefacto, 2 uso/configuración, 3 cancelado`)
