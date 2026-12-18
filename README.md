@@ -432,6 +432,10 @@ completa. `--strict-sources` convierte esa situación en fallo sin artefacto (sa
 - Se conserva un `fingerprint` SHA-256 de la URL efectiva para trazabilidad, nunca la URL completa.
 - El artefacto de salida conserva la URL íntegra y sus cabeceras: es lo que el reproductor necesita. La
   redacción no se aplica al M3U publicado.
+- **Excepción operativa D6 ratificada (D-A4):** el índice SQLite local puede guardar la URL completa solo
+  en `channel_endpoints` (archivo 0600, directorio 0700), tratada como equivalente al M3U de reproducción.
+  Journal, frontier, provenance, resúmenes y manifiestos siguen redactados por denegación; la base no es
+  fuente de verdad y puede reconstruirse desde los JSONL.
 - Protección SSRF: rechazo de hosts privados/loopback/link-local y redirecciones hacia ellos, validación de
   esquema, tamaño y tipo de contenido, límite de descargas y segmentos. La única excepción es
   `transport.allow_loopback: true` en un archivo de configuración de pruebas locales; no existe flag de CLI
@@ -460,7 +464,7 @@ análisis completo —alternativas, ventajas, compatibilidad, evidencia, riesgos
 | D3 | **ffprobe externo solo en L4** | Cubre HLS/DASH/TS sin reimplementar demuxers; 240 ms/30 MB obligan a reservarlo | Ratificada |
 | D4 | DASH: validación de manifiesto + ffprobe, no cliente completo | Cubre "¿reproduce?" sin construir un cliente DASH; DRM → NO COMPATIBLE | Ratificada |
 | D5 | **Solo `FUNCIONAL` por defecto**; `--include-warnings` añade advertencias; `--strict` anula la configuración | El usuario excluye advertencias del umbral predeterminado; solo las de clase `playback` rebajan el estado | Ratificada (invertida) |
-| D6 | Historial en JSONL; sin URLs completas, solo huella y URL redactada | Cero dependencias y protección de credenciales (R11) | Ratificada |
+| D6 | Historial en JSONL; sin URLs completas, solo huella y URL redactada; excepción operativa D-A4 para `channel_endpoints` en SQLite 0600 | Protección de credenciales (R11) con índice reconstruible para exportación | Ratificada con excepción documentada |
 | D7 | Binario estático + `make build/test/lint/bench` | Instalación reproducible sin contenedores ni venv | Ratificada |
 | D8 | W3U **no soportado** hasta tener spec o muestras | Sin evidencia verificable (búsqueda web 402); implementarlo sería violar R2 | Ratificada como no soportado |
 
@@ -749,9 +753,12 @@ Ninguno se marca sin evidencia reproducible. La evidencia citada es la suite loc
 - [x] A10 Implementa reintentos y límites seguros — `TestGetRespectsRetryAfter`,
   `TestRetryPolicyStopsWhenTotalTimeoutExceededByRetryAfter`, `TestGetSniffBoundedInfiniteStreamDoesNotBlock`,
   `TestLocalGetRejectsMissingLimit`, `TestRedirectCrossOriginStripsSensitiveHeaders`.
-- [ ] A11 Procesa listas grandes con consumo controlado — los límites están implementados y probados
-  (`TestReadLimited`, `TestInspectHonorsConfiguredSniffForHLSMaster`), pero no hay medición de carga con
-  una lista grande real; el informe de auditoría §5.2 lo registra como parcial. Permanece abierto.
+- [x] A11 Procesa listas grandes con consumo controlado — evidencia real de 100.000 entradas con el motor
+  de producción: `m3u.Parse` 1.201 ms y `m3u.Verify` 754 ms, 100.000/100.000 entradas, 0 descartes, RSS
+  19.112 KB → 260.960 KB sin OOM; tope global de `ffprobe` verificado con 8 llamadas reales y concurrencia
+  máxima 2 (`MaxProcs=2`); cola por host y cancelación cubiertas por `internal/jobs`. Detalle y comandos en
+  `docs/auditoria/2026-12-18-aceptacion-global-cierre-a11-a20.md`. La prueba valida procesamiento y consumo,
+  **no** 100.000 canales validados con L4/L5. Riesgo residual: no hay techo RSS numérico normado.
 - [x] A12 Genera M3U extendido UTF-8 con escritura atómica — `TestWriterOrdersBySeq`,
   `TestVerifyRejectsBadArtifacts`, `TestPublishWritesAndVerifies`,
   `TestPublishVerifyFailureKeepsDestination`, `TestPublishAtomicUnderConcurrentWritersAndReaders`,
@@ -769,16 +776,16 @@ Ninguno se marca sin evidencia reproducible. La evidencia citada es la suite loc
   `go vet ./...` en verde (informe de auditoría §2: 413 `PASS`, 0 `FAIL`, 2 `SKIP` de red real);
   `internal/e2e` cubre flujos HLS/fMP4/DASH/Xtream/XMLTV y D5. `-race` está bloqueado por entorno en
   `android/arm64` y se ejecuta en CI Linux (`.github/workflows/race.yml`), documentado en §19.1.
-- [x] A19 Sin dependencia de otro proyecto y sin modificar aplicaciones externas — `go.mod` declara solo
-  `golang.org/x/net` y `golang.org/x/text` (indirecto), sin reproductores; verificado en el informe de
-  auditoría §5.2 y reproducible con `cat go.mod`.
-- [ ] A20 Sin defectos críticos ocultos ni capacidades declaradas sin evidencia — no se marca automáticamente.
-  DEF-04 quedó **corregido y verificado**: `discardByLimit` registra motivos tipados, contadores y
-  procedencia redactada, con pruebas reproducibles en `internal/discovery/run_test.go`. Permanecen como
-  observaciones abiertas del informe independiente `docs/auditoria/2026-12-18-informe-auditoria-independiente.md`:
-  la evidencia original de CA-01/CA-04/CA-08 no está disponible y N1/N4 se corrigieron en la ronda posterior
-  con `docs/auditoria/2026-12-18-correcciones-n1-n4.md`. No hay defecto crítico confirmado de seguridad,
-  exportación ni L5, pero el cierre formal queda supeditado a esa revisión.
+- [x] A19 Sin dependencia de otro proyecto ni modificación de aplicaciones externas — `go.mod` declara
+  `golang.org/x/net`, `golang.org/x/text` (indirecta) y `modernc.org/sqlite` (índice local puro Go, decisión
+  D-A3), sin reproductores ni servicios externos; reproducible con `cat go.mod`.
+- [x] A20 Sin defectos críticos ocultos ni capacidades declaradas sin evidencia — **aceptado por el owner
+  como `ACCEPTED_WITH_DOCUMENTED_LIMITATION`** (`docs/auditoria/2026-12-18-aceptacion-global-cierre-a11-a20.md`).
+  DEF-04 quedó corregido y verificado; N1–N4 ratificados; CA-01 y CA-08 en PASS con evidencia experimental
+  nueva; CA-04 permanece **`PARTIAL JUSTIFICADO`**: no se demostró defecto de producción, 11 subcasos
+  unitarios PASS y no fue posible un fixture real legítimo con flag `D` ni confirmación independiente del
+  límite exacto de 1 ms. Riesgo residual: flag `D` y tolerancia respaldados solo por pruebas unitarias.
+  No se falseó evidencia ni se modificó el contrato para ocultar la limitación.
 
 ### 15.1 Criterios de descubrimiento (v2)
 

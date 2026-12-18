@@ -51,6 +51,9 @@ type Config struct {
 	// Discovery es el grupo `discovery.*` (08 §1.4). Solo lo consume `discover`;
 	// `scan`, `xtream` y `version` no lo leen ni cambian por su presencia.
 	Discovery Discovery `json:"discovery"`
+	// Storage configures the optional SQLite catalog index (D-A3, D-A6). It is a
+	// closed schema section: unknown keys are rejected like the rest of Config.
+	Storage Storage `json:"storage"`
 }
 
 type Detect struct {
@@ -159,6 +162,22 @@ type FFprobe struct {
 	Path string `json:"path"`
 }
 
+// Storage configures the SQLite catalog index. The SQLite journal mode is fixed
+// to DELETE (no WAL artifacts) and the file/directory permissions are enforced
+// by the catalog package (0600/0700).
+type Storage struct {
+	Path          string   `json:"path"`
+	BusyTimeout   Duration `json:"busy_timeout"`
+	RetentionDays int      `json:"retention_days"`
+}
+
+// Defaults for storage (D-A6).
+const (
+	DefaultStoragePath          = "catalog/scanneriptv.db"
+	DefaultStorageBusyTimeout   = Duration(5 * time.Second)
+	DefaultStorageRetentionDays = 30
+)
+
 // Default devuelve la configuración con los defaults documentados.
 func Default() Config {
 	return Config{
@@ -214,6 +233,11 @@ func Default() Config {
 		Journal:   Journal{Dir: "runs", KeepRuns: 5, State: false},
 		FFprobe:   FFprobe{Path: "ffprobe"},
 		Discovery: defaultDiscovery(),
+		Storage: Storage{
+			Path:          DefaultStoragePath,
+			BusyTimeout:   DefaultStorageBusyTimeout,
+			RetentionDays: DefaultStorageRetentionDays,
+		},
 	}
 }
 
@@ -413,6 +437,15 @@ func (c Config) Validate() error {
 	}
 	if err := c.Discovery.validate(); err != nil {
 		return err
+	}
+	if strings.TrimSpace(c.Storage.Path) == "" {
+		return fail("storage", "path", c.Storage.Path, "cannot be empty")
+	}
+	if d(c.Storage.BusyTimeout) <= 0 || d(c.Storage.BusyTimeout) > time.Minute {
+		return fail("storage", "busy_timeout", c.Storage.BusyTimeout, "range (0s, 60s]")
+	}
+	if c.Storage.RetentionDays < 1 || c.Storage.RetentionDays > 3650 {
+		return fail("storage", "retention_days", c.Storage.RetentionDays, "range 1–3650")
 	}
 	return nil
 }

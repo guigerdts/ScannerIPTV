@@ -291,6 +291,10 @@ Por defecto solo `functional`. `--include-warnings` añade `functional_with_warn
 - **Procedencia:** registro consultable de proveedor/consulta/documento/URL/relaciones, redactado (D6).
   `[IMPLEMENTADO]` (`internal/discovery/provenance.go`).
 - La deduplicación y consolidación **no** borran procedencia.
+- **Índice SQLite (`internal/catalog`, decisión D-A3/D-A4):** proyección reconstruible y consultable de
+  fuentes, canales, veredictos y procedencia; no sustituye los JSONL ni el M3U. La URL completa solo se
+  persiste en `channel_endpoints` con permisos 0600 y según la excepción operativa ratificada; el resto de
+  artefactos permanece redactado (D6). Migraciones por `user_version` e importación idempotente.
 
 ## 15. Entradas y formatos admitidos (conservado de v1)
 

@@ -4,6 +4,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -15,6 +16,7 @@ import (
 
 	"scanneriptv/internal/adapters/xtream"
 	"scanneriptv/internal/app"
+	"scanneriptv/internal/catalog"
 	"scanneriptv/internal/config"
 	"scanneriptv/internal/contract"
 	"scanneriptv/internal/source"
@@ -54,6 +56,8 @@ func Run(args []string, stdin io.Reader, stderr io.Writer) int {
 		return ExitOK
 	case "discover":
 		return runDiscover(args[1:], stdin, stderr)
+	case "catalog":
+		return runCatalog(args[1:], stdin, os.Stdout, stderr)
 	case "scan":
 		return runScan(args[1:], stdin, stderr)
 	case "xtream":
@@ -259,9 +263,339 @@ func usage(w io.Writer) {
                     [--out <json> | --report <json>] [--export <m3u>]
                     [--resume <run_id>] [--dry-run]
                     [--include-warnings | --strict]
+  iptvscan catalog init [--config <json>]
+  iptvscan catalog import --dir <run-dir> [--config <json>]
+  iptvscan catalog query (channels|observations|counts|integrity) [flags] [--config <json>]
   iptvscan version
 
 códigos de salida: 0 artefacto publicado, 1 sin artefacto, 2 uso/configuración, 3 cancelado`)
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, NoticeResponsibility)
+}
+
+// runCatalog implements the optional SQLite catalog commands (D-A5). Queries
+// open the catalog read-only and every emitted URL is already redacted. JSON
+// results go to stdout; diagnostics go to stderr.
+func runCatalog(args []string, _ io.Reader, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprintln(stderr, "error: falta el subcomando de catalog (init|import|query)")
+		catalogUsage(stderr)
+		return ExitUsage
+	}
+	switch args[0] {
+	case "init":
+		return runCatalogInit(args[1:], stdout, stderr)
+	case "import":
+		return runCatalogImport(args[1:], stdout, stderr)
+	case "query":
+		return runCatalogQuery(args[1:], stdout, stderr)
+	case "integrity":
+		return runCatalogQuery([]string{"integrity"}, stdout, stderr)
+	case "-h", "--help", "help":
+		catalogUsage(stderr)
+		return ExitOK
+	default:
+		fmt.Fprintf(stderr, "error: subcomando catalog desconocido %q\n", args[0])
+		catalogUsage(stderr)
+		return ExitUsage
+	}
+}
+
+func catalogUsage(w io.Writer) {
+	fmt.Fprintln(w, `uso:
+  iptvscan catalog init [--config <json>]
+  iptvscan catalog import --dir <run-dir> [--config <json>]
+  iptvscan catalog query channels [--state <estado>] [--limit N] [--config <json>]
+  iptvscan catalog query observations [--channel <id>] [--since <RFC3339|dur>] [--limit N] [--config <json>]
+  iptvscan catalog query counts [--config <json>]
+  iptvscan catalog query integrity [--config <json>]`)
+}
+
+func runCatalogInit(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("catalog init", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	cfgPath := fs.String("config", "", "archivo JSON de configuración")
+	if err := fs.Parse(args); err != nil {
+		return ExitUsage
+	}
+	if fs.NArg() > 0 {
+		fmt.Fprintf(stderr, "error: argumentos posicionales no admitidos: %v\n", fs.Args())
+		return ExitUsage
+	}
+	cfg, code := loadConfig(*cfgPath, stderr)
+	if code != 0 {
+		return code
+	}
+	cat, err := catalog.Open(cfg)
+	if err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return ExitNoArtifact
+	}
+	defer func() { _ = cat.Close() }()
+	out := struct {
+		Path          string `json:"path"`
+		SchemaVersion int    `json:"schema_version"`
+	}{Path: cat.Path(), SchemaVersion: cat.SchemaVersion()}
+	if err := writeJSON(stdout, out); err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return ExitNoArtifact
+	}
+	return ExitOK
+}
+
+func runCatalogImport(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("catalog import", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	dir := fs.String("dir", "", "directorio de corrida (journal o discovery)")
+	cfgPath := fs.String("config", "", "archivo JSON de configuración")
+	if err := fs.Parse(args); err != nil {
+		return ExitUsage
+	}
+	if fs.NArg() > 0 {
+		fmt.Fprintf(stderr, "error: argumentos posicionales no admitidos: %v\n", fs.Args())
+		return ExitUsage
+	}
+	if strings.TrimSpace(*dir) == "" {
+		fmt.Fprintln(stderr, "error: se requiere --dir")
+		return ExitUsage
+	}
+	cfg, code := loadConfig(*cfgPath, stderr)
+	if code != 0 {
+		return code
+	}
+	cat, err := catalog.Open(cfg)
+	if err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return ExitNoArtifact
+	}
+	defer func() { _ = cat.Close() }()
+	res, err := cat.ImportDir(context.Background(), *dir)
+	if err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return ExitNoArtifact
+	}
+	if err := writeJSON(stdout, res); err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return ExitNoArtifact
+	}
+	return ExitOK
+}
+
+func runCatalogQuery(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprintln(stderr, "error: se requiere query channels|observations|counts|integrity")
+		catalogUsage(stderr)
+		return ExitUsage
+	}
+	kind := args[0]
+	rest := args[1:]
+	switch kind {
+	case "channels":
+		return runCatalogQueryChannels(rest, stdout, stderr)
+	case "observations":
+		return runCatalogQueryObservations(rest, stdout, stderr)
+	case "counts":
+		return runCatalogQueryCounts(rest, stdout, stderr)
+	case "integrity":
+		return runCatalogQueryIntegrity(rest, stdout, stderr)
+	default:
+		fmt.Fprintf(stderr, "error: consulta de catálogo desconocida %q\n", kind)
+		catalogUsage(stderr)
+		return ExitUsage
+	}
+}
+
+func openCatalogReadOnly(cfgPath string, stderr io.Writer) (*catalog.Catalog, int) {
+	cfg, code := loadConfig(cfgPath, stderr)
+	if code != 0 {
+		return nil, code
+	}
+	cat, err := catalog.OpenReadOnly(cfg)
+	if err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return nil, ExitNoArtifact
+	}
+	return cat, ExitOK
+}
+
+func runCatalogQueryChannels(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("catalog query channels", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	stateName := fs.String("state", "", "estado de validación (opcional)")
+	limit := fs.Int("limit", 100, "máximo de filas")
+	cfgPath := fs.String("config", "", "archivo JSON de configuración")
+	if err := fs.Parse(args); err != nil {
+		return ExitUsage
+	}
+	if fs.NArg() > 0 {
+		fmt.Fprintf(stderr, "error: argumentos posicionales no admitidos: %v\n", fs.Args())
+		return ExitUsage
+	}
+	if *limit < 1 {
+		fmt.Fprintln(stderr, "error: --limit debe ser >= 1")
+		return ExitUsage
+	}
+	var state contract.State
+	if strings.TrimSpace(*stateName) != "" {
+		parsed, ok := catalog.ParseState(strings.TrimSpace(*stateName))
+		if !ok {
+			fmt.Fprintf(stderr, "error: estado desconocido %q\n", *stateName)
+			return ExitUsage
+		}
+		state = parsed
+	}
+	cat, code := openCatalogReadOnly(*cfgPath, stderr)
+	if code != 0 {
+		return code
+	}
+	defer func() { _ = cat.Close() }()
+	var (
+		rows []catalog.ChannelRecord
+		err  error
+	)
+	if state == 0 {
+		rows, err = cat.Channels(*limit)
+	} else {
+		rows, err = cat.ChannelsByState(state, *limit)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return ExitNoArtifact
+	}
+	if err := writeJSON(stdout, rows); err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return ExitNoArtifact
+	}
+	return ExitOK
+}
+
+func runCatalogQueryObservations(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("catalog query observations", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	channelID := fs.String("channel", "", "id de canal")
+	sinceRaw := fs.String("since", "", "RFC3339 o duración (p. ej. 24h)")
+	limit := fs.Int("limit", 100, "máximo de filas")
+	cfgPath := fs.String("config", "", "archivo JSON de configuración")
+	if err := fs.Parse(args); err != nil {
+		return ExitUsage
+	}
+	if fs.NArg() > 0 {
+		fmt.Fprintf(stderr, "error: argumentos posicionales no admitidos: %v\n", fs.Args())
+		return ExitUsage
+	}
+	if *limit < 1 {
+		fmt.Fprintln(stderr, "error: --limit debe ser >= 1")
+		return ExitUsage
+	}
+	var since time.Time
+	if strings.TrimSpace(*sinceRaw) != "" {
+		if t, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(*sinceRaw)); err == nil {
+			since = t
+		} else if d, derr := time.ParseDuration(strings.TrimSpace(*sinceRaw)); derr == nil && d > 0 {
+			since = time.Now().UTC().Add(-d)
+		} else {
+			fmt.Fprintf(stderr, "error: --since inválido %q\n", *sinceRaw)
+			return ExitUsage
+		}
+	}
+	if strings.TrimSpace(*channelID) != "" && !since.IsZero() {
+		fmt.Fprintln(stderr, "error: --channel y --since son mutuamente excluyentes")
+		return ExitUsage
+	}
+	cat, code := openCatalogReadOnly(*cfgPath, stderr)
+	if code != 0 {
+		return code
+	}
+	defer func() { _ = cat.Close() }()
+	var (
+		rows []catalog.ObservationRecord
+		err  error
+	)
+	if strings.TrimSpace(*channelID) != "" {
+		rows, err = cat.ObservationsByChannel(strings.TrimSpace(*channelID))
+		if err == nil && len(rows) > *limit {
+			rows = rows[:*limit]
+		}
+	} else {
+		rows, err = cat.RecentObservations(since, *limit)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return ExitNoArtifact
+	}
+	if err := writeJSON(stdout, rows); err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return ExitNoArtifact
+	}
+	return ExitOK
+}
+
+func runCatalogQueryCounts(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("catalog query counts", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	cfgPath := fs.String("config", "", "archivo JSON de configuración")
+	if err := fs.Parse(args); err != nil {
+		return ExitUsage
+	}
+	if fs.NArg() > 0 {
+		fmt.Fprintf(stderr, "error: argumentos posicionales no admitidos: %v\n", fs.Args())
+		return ExitUsage
+	}
+	cat, code := openCatalogReadOnly(*cfgPath, stderr)
+	if code != 0 {
+		return code
+	}
+	defer func() { _ = cat.Close() }()
+	counts, err := cat.Counts()
+	if err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return ExitNoArtifact
+	}
+	if err := writeJSON(stdout, counts); err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return ExitNoArtifact
+	}
+	return ExitOK
+}
+
+func runCatalogQueryIntegrity(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("catalog query integrity", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	cfgPath := fs.String("config", "", "archivo JSON de configuración")
+	if err := fs.Parse(args); err != nil {
+		return ExitUsage
+	}
+	if fs.NArg() > 0 {
+		fmt.Fprintf(stderr, "error: argumentos posicionales no admitidos: %v\n", fs.Args())
+		return ExitUsage
+	}
+	cat, code := openCatalogReadOnly(*cfgPath, stderr)
+	if code != 0 {
+		return code
+	}
+	defer func() { _ = cat.Close() }()
+	if err := cat.IntegrityCheck(); err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return ExitNoArtifact
+	}
+	out := struct {
+		OK            bool   `json:"ok"`
+		Path          string `json:"path"`
+		SchemaVersion int    `json:"schema_version"`
+	}{OK: true, Path: cat.Path(), SchemaVersion: cat.SchemaVersion()}
+	if err := writeJSON(stdout, out); err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return ExitNoArtifact
+	}
+	return ExitOK
+}
+
+func writeJSON(w io.Writer, v any) error {
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(v); err != nil {
+		return fmt.Errorf("serializar salida JSON: %w", err)
+	}
+	return nil
 }

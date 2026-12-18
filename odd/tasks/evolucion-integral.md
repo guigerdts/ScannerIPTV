@@ -16,7 +16,7 @@ S8. Publicación: commits descriptivos, push, merge seguro, tag y release; sin f
 ## Tasks
 
 - T1 — Consolidar baseline en rama de trabajo y commit inicial. S1. inline.
-- T2 — F1: `internal/catalog`, esquema, migraciones, importador, CLI `catalog`. S2. delegado directo.
+- T2 — F1: `internal/catalog`, esquema, migraciones, importador, CLI `catalog`. S2. DONE: `modernc.org/sqlite` v1.46.2, schema_version 1, permisos 0600/0700, import idempotente, D6 Opción B, 6 pruebas reales PASS, CLI `init/import/query` verificado.
 - T3 — F2: `internal/health`, CLI `health`, configuración. S3. delegado directo.
 - T4 — F3: extensión `internal/epg`, CLI `epg`. S4. delegado directo.
 - T5 — F4: `internal/exportplan`, CLI `export`, manifiesto. S5. delegado directo.
@@ -27,3 +27,7 @@ S8. Publicación: commits descriptivos, push, merge seguro, tag y release; sin f
 ## Log
 
 L1 (owner, 2026-12-18): orden maestra de finalización integral; autoriza código, commits, push, merge, tags, release y ampliación arquitectónica; prohíbe force push y trabajo destructivo; exige GGA independiente y entrega real.
+
+L2 (baseline): rama `feat/evolucion-integral` creada desde `main` @ `1090fd3`; commit `813f7c8` consolida 33 archivos (18 modificados y 15 nuevos) sin pérdida. Decisiones D-A1…D-A10 ratificadas en `docs/auditoria/2026-12-18-decisiones-arquitectonicas.md`. A11 PASS con 100k entradas y RSS 260.960 KB; A20 cerrada por owner como `ACCEPTED_WITH_DOCUMENTED_LIMITATION`, CA-04 permanece PARTIAL.
+
+L3 (F1 en curso): worker implementa `internal/catalog` con `modernc.org/sqlite` v1.46.2, migraciones, importador idempotente, consultas y CLI `catalog`. Documentación de README/SPEC actualizada en paralelo para A11/A20 y D6 Opción B.
