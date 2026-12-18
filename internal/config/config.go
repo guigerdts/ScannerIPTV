@@ -56,7 +56,29 @@ type Config struct {
 	Storage Storage `json:"storage"`
 	// Health configures the bounded, CLI-invoked health monitor (D-A7).
 	Health Health `json:"health"`
+	// EPG configures the XMLTV extension and its conservative matching (D-A9).
+	EPG EPG `json:"epg"`
 }
+
+// EPG configures bounded XMLTV import and channel matching. It never changes
+// validation state or export eligibility.
+type EPG struct {
+	MaxChannels     int     `json:"max_channels"`
+	MaxProgrammes   int     `json:"max_programmes"`
+	MaxFieldBytes   int     `json:"max_field_bytes"`
+	RetentionDays   int     `json:"retention_days"`
+	MatchByName     bool    `json:"match_by_name"`
+	MatchConfidence float64 `json:"match_confidence"`
+}
+
+const (
+	DefaultEPGMaxChannels     = 10000
+	DefaultEPGMaxProgrammes   = 100000
+	DefaultEPGMaxFieldBytes   = 512
+	DefaultEPGRetentionDays   = 7
+	DefaultEPGMatchByName     = true
+	DefaultEPGMatchConfidence = 0.8
+)
 
 // Health configures the bounded health monitor. Health never changes
 // contract.State or the D5 export matrix (D-A7).
@@ -261,6 +283,14 @@ func Default() Config {
 			Window:           DefaultHealthWindow,
 			Limit:            DefaultHealthLimit,
 			Timeout:          DefaultHealthTimeout,
+		},
+		EPG: EPG{
+			MaxChannels:     DefaultEPGMaxChannels,
+			MaxProgrammes:   DefaultEPGMaxProgrammes,
+			MaxFieldBytes:   DefaultEPGMaxFieldBytes,
+			RetentionDays:   DefaultEPGRetentionDays,
+			MatchByName:     DefaultEPGMatchByName,
+			MatchConfidence: DefaultEPGMatchConfidence,
 		},
 	}
 }
@@ -482,6 +512,21 @@ func (c Config) Validate() error {
 	}
 	if d(c.Health.Timeout) <= 0 || d(c.Health.Timeout) > 10*time.Minute {
 		return fail("health", "timeout", c.Health.Timeout, "range (0s, 10m]")
+	}
+	if c.EPG.MaxChannels < 1 || c.EPG.MaxChannels > 1000000 {
+		return fail("epg", "max_channels", c.EPG.MaxChannels, "range 1–1000000")
+	}
+	if c.EPG.MaxProgrammes < 1 || c.EPG.MaxProgrammes > 10000000 {
+		return fail("epg", "max_programmes", c.EPG.MaxProgrammes, "range 1–10000000")
+	}
+	if c.EPG.MaxFieldBytes < 16 || c.EPG.MaxFieldBytes > 4096 {
+		return fail("epg", "max_field_bytes", c.EPG.MaxFieldBytes, "range 16–4096")
+	}
+	if c.EPG.RetentionDays < 1 || c.EPG.RetentionDays > 365 {
+		return fail("epg", "retention_days", c.EPG.RetentionDays, "range 1–365")
+	}
+	if c.EPG.MatchConfidence < 0 || c.EPG.MatchConfidence > 1 {
+		return fail("epg", "match_confidence", c.EPG.MatchConfidence, "range 0–1")
 	}
 	return nil
 }
