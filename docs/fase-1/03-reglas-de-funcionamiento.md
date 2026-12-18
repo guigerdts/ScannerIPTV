@@ -63,7 +63,10 @@ Reglas generales:
 | `validate.advance_min_units` | int | `2` | `2–10` | error |
 | `validate.stability_window` | duración | `10s` | `≥ validate.advance_window` | error |
 | `validate.min_tracks` | int | `1` | `1–8` | error |
-| `validate.decode_error_ratio` | float | `0.05` | `0 ≤ x ≤ 1` | error |
+| `validate.decode_error_ratio` | float | `0.05` | `0 ≤ x ≤ 1`; umbral máximo de `E_t / U_t` **por pista**, no de un ratio global | error |
+| `validate.decode_sample_packets` | int | `200` | `50–300` y `limits.probe_output_bytes ≥ 1024 × validate.decode_sample_packets` | error |
+| `validate.decode_min_packets` | int | `10` | `5–validate.decode_sample_packets` | error |
+| `validate.slow_start_threshold` | duración | `5s` | `> 0` y `< min(transport.read_timeout, retry.total_timeout)` | error |
 | `validate.measure_slack` | duración | `1s` | `> 0` | error |
 | `export.include_warnings` | bool | `false` | `--strict` lo fuerza a `false` | error de tipo |
 | `export.output` | string | `"ListaIPTV.m3u"` | no vacío; ruta escribible | error |
@@ -102,12 +105,29 @@ como valor medido.
                  "direct_min_sample_bytes": 2048, "max_manifest_segments": 10 },
   "validate": { "advance_window": "2s", "advance_window_max": "20s", "advance_min_media": "1s",
                  "advance_min_units": 2, "stability_window": "10s",
-                 "min_tracks": 1, "decode_error_ratio": 0.05, "measure_slack": "1s" },
+                 "min_tracks": 1, "decode_error_ratio": 0.05,
+                 "decode_sample_packets": 200, "decode_min_packets": 10,
+                 "slow_start_threshold": "5s", "measure_slack": "1s" },
   "export":   { "include_warnings": false, "output": "ListaIPTV.m3u" },
   "journal":  { "dir": "runs", "keep_runs": 5, "state": false },
   "ffprobe":  { "path": "ffprobe" }
 }
 ```
+
+`validate.slow_start_threshold` se mide por intento según doc 02 §4.1: desde el inicio del intento
+HTTP(S) exitoso, antes de DNS/conexión/TLS, hasta el primer byte del cuerpo de la respuesta 2xx final,
+incluidas sus redirecciones internas. El presupuesto de la secuencia de sniff es compartido por
+reintentos y backoff (`min(transport.read_timeout, retry.total_timeout)`); la relectura completa de un
+manifiesto no actualiza el TTFB. Un timeout, un error de red o un intento agotado conserva su estado y
+no emite `play.slow_start`; la advertencia solo se incorpora si el canal alcanza L5.
+
+La medición de errores de decodificación usa una única invocación de ffprobe por canal sobre un archivo
+local (`-protocol_whitelist file`) y lee `streams` junto con `packets_and_frames` o, en su defecto,
+`packets` y `frames` de la salida JSON. `stderr` se acota a 4 KiB y se descarta sin interpretarse; un
+exceso de `stdout` produce un resultado tipado (`ProbeResult.OutputTruncated`) sin `format_error`. El
+ratio `E_t / U_t` es por pista con `U_t ≥ validate.decode_min_packets`, no global. `play.track_unobserved`
+es un código nuevo de nivel L4 para una pista A/V presente en `streams` con `F_t = 0`, distinto de
+`play.track_missing` (pista declarada en un maestro HLS ausente de la evidencia L4).
 
 ## 2. Interfaz de línea de comandos
 

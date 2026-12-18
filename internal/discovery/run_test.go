@@ -2,6 +2,7 @@ package discovery
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -834,5 +835,417 @@ func TestRunProvenanceWithoutRightsIsTraceable(t *testing.T) {
 	}
 	if strings.Contains(string(reportJSON), token) {
 		t.Fatalf("report.json filtra el token: %s", reportJSON)
+	}
+}
+
+// readProvenanceText devuelve el journal de procedencia de una corrida.
+func readProvenanceText(t *testing.T, dir, runID string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(dir, runID, "provenance.jsonl"))
+	if err != nil {
+		t.Fatalf("procedencia: %v", err)
+	}
+	return string(data)
+}
+
+// readReportFromDisk relee report.json y comprueba que el informe publicado
+// conserva los contadores de truncamiento.
+func readReportFromDisk(t *testing.T, dir, runID string) RunReport {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(dir, runID, "report.json"))
+	if err != nil {
+		t.Fatalf("report.json: %v", err)
+	}
+	var rep RunReport
+	if err := json.Unmarshal(data, &rep); err != nil {
+		t.Fatalf("report.json ilegible: %v", err)
+	}
+	return rep
+}
+
+// DEF-04: al agotar MaxDepth, las referencias restantes no desaparecen: se
+// registran como descartes `depth_exceeded` en procedencia y en el informe.
+func TestRunMaxDepthRecordsOmittedReferences(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/robots.txt", func(w http.ResponseWriter, _ *http.Request) { http.NotFound(w, nil) })
+	mux.HandleFunc("/root.html", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(`<html><body><a href="/level1.html">uno</a></body></html>`))
+	})
+	mux.HandleFunc("/level1.html", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(`<html><body><a href="/level2a.html">a</a><a href="/level2b.html">b</a></body></html>`))
+	})
+	var deeperHits atomic.Int64
+	deep := func(w http.ResponseWriter, _ *http.Request) {
+		deeperHits.Add(1)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(`<html><body>profundidad</body></html>`))
+	}
+	mux.HandleFunc("/level2a.html", deep)
+	mux.HandleFunc("/level2b.html", deep)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	st := testRunSettings()
+	st.MaxDepth = 1
+	st.AllowedContentTypes = []string{"", "text/html", "text/plain", "audio/x-mpegurl"}
+	p := &stubRepoProvider{id: "github", status: StatusEnabled, cands: []Candidate{
+		{URL: srv.URL + "/root.html", Provider: "github", QueryID: "q1:depth"},
+	}}
+	dir := t.TempDir()
+	rep, err := Run(context.Background(), RunOptions{
+		Settings:  st,
+		Providers: []Provider{p},
+		Seeds:     []string{"iptv"},
+		Crawler:   testCrawler(loopbackFetcher(2*time.Second, 2, nil), CrawlerOptions{}),
+		StateDir:  dir,
+		RunID:     "run-depth",
+		Now:       fixedNow,
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if deeperHits.Load() != 0 {
+		t.Fatalf("MaxDepth=1 no debe seguir referencias de profundidad 2: hits=%d", deeperHits.Load())
+	}
+	if len(rep.Documents) != 2 {
+		t.Fatalf("documentos = %d, se esperaban 2 dentro de la profundidad: %#v", len(rep.Documents), rep.Documents)
+	}
+	if rep.DepthExceeded != 2 || rep.Truncated != 2 || rep.BudgetExhausted != 0 {
+		t.Fatalf("conteos de truncamiento = depth:%d budget:%d total:%d", rep.DepthExceeded, rep.BudgetExhausted, rep.Truncated)
+	}
+	if rep.Totals.DepthExceeded != 2 || rep.Totals.Truncated != 2 {
+		t.Fatalf("totales de truncamiento = %#v", rep.Totals)
+	}
+	omittedDoc := false
+	for _, d := range rep.Documents {
+		if d.ReferencesOmitted > 0 {
+			omittedDoc = true
+			if d.References != 2 || d.ReferencesOmitted != 2 {
+				t.Fatalf("referencias del documento = %d, omitidas = %d", d.References, d.ReferencesOmitted)
+			}
+		}
+	}
+	if !omittedDoc {
+		t.Fatalf("ningún documento informa referencias omitidas: %#v", rep.Documents)
+	}
+	prov := readProvenanceText(t, dir, "run-depth")
+	if got := strings.Count(prov, `"reason":"depth_exceeded"`); got != 2 {
+		t.Fatalf("procedencia con depth_exceeded = %d, quiero 2: %s", got, prov)
+	}
+	if got := strings.Count(prov, `"verdict":"discarded"`); got != 2 {
+		t.Fatalf("procedencia con verdict discarded = %d, quiero 2: %s", got, prov)
+	}
+	disk := readReportFromDisk(t, dir, "run-depth")
+	if disk.DepthExceeded != 2 || disk.Totals.DepthExceeded != 2 || disk.Truncated != 2 {
+		t.Fatalf("report.json no refleja los conteos: %#v", disk)
+	}
+}
+
+// DEF-04: con MaxCandidates pequeño, los candidatos restantes se registran como
+// `budget_exhausted` sin procesarlos ni contarlos como rechazos por contenido.
+func TestRunMaxCandidatesRecordsRemainingCandidates(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/robots.txt", func(w http.ResponseWriter, _ *http.Request) { http.NotFound(w, nil) })
+	var hits atomic.Int64
+	for _, name := range []string{"a.m3u", "b.m3u", "c.m3u"} {
+		name := name
+		mux.HandleFunc("/"+name, func(w http.ResponseWriter, _ *http.Request) {
+			hits.Add(1)
+			w.Header().Set("Content-Type", "audio/x-mpegurl")
+			_, _ = w.Write([]byte("#EXTM3U\n#EXTINF:-1,Canal\nhttp://127.0.0.1:1/" + name + ".ts\n"))
+		})
+	}
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	st := testRunSettings()
+	st.MaxCandidates = 1
+	p := &stubRepoProvider{id: "github", status: StatusEnabled, cands: []Candidate{
+		{URL: srv.URL + "/a.m3u", Provider: "github", QueryID: "q1:cap"},
+		{URL: srv.URL + "/b.m3u", Provider: "github", QueryID: "q1:cap"},
+		{URL: srv.URL + "/c.m3u", Provider: "github", QueryID: "q1:cap"},
+	}}
+	dir := t.TempDir()
+	rep, err := Run(context.Background(), RunOptions{
+		Settings:  st,
+		Providers: []Provider{p},
+		Seeds:     []string{"iptv"},
+		Crawler:   testCrawler(loopbackFetcher(2*time.Second, 2, nil), CrawlerOptions{}),
+		StateDir:  dir,
+		RunID:     "run-caps",
+		Now:       fixedNow,
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if hits.Load() != 1 || len(rep.Candidates) != 1 || len(rep.Documents) != 1 {
+		t.Fatalf("límite inefectivo: hits=%d candidatos=%d documentos=%d", hits.Load(), len(rep.Candidates), len(rep.Documents))
+	}
+	if rep.BudgetExhausted != 2 || rep.Truncated != 2 || rep.Rejected != 0 || rep.Totals.BudgetExhausted != 2 {
+		t.Fatalf("truncados = budget:%d total:%d rejected:%d totals:%#v", rep.BudgetExhausted, rep.Truncated, rep.Rejected, rep.Totals)
+	}
+	prov := readProvenanceText(t, dir, "run-caps")
+	if got := strings.Count(prov, `"reason":"budget_exhausted"`); got != 2 {
+		t.Fatalf("procedencia con budget_exhausted = %d, quiero 2: %s", got, prov)
+	}
+	disk := readReportFromDisk(t, dir, "run-caps")
+	if disk.BudgetExhausted != 2 || disk.Totals.BudgetExhausted != 2 {
+		t.Fatalf("report.json sin truncamiento de candidatos: %#v", disk)
+	}
+}
+
+// DEF-04: la expansión de un repositorio informa las listas que quedan fuera por el
+// tope global de candidatos (`budget_exhausted` y `tree_truncated`).
+func TestRunRepositoryExpansionTruncationReported(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/robots.txt", func(w http.ResponseWriter, _ *http.Request) { http.NotFound(w, nil) })
+	var hits atomic.Int64
+	for _, name := range []string{"a.m3u", "b.m3u", "c.m3u"} {
+		name := name
+		mux.HandleFunc("/lists/"+name, func(w http.ResponseWriter, _ *http.Request) {
+			hits.Add(1)
+			w.Header().Set("Content-Type", "audio/x-mpegurl")
+			_, _ = w.Write([]byte("#EXTM3U\n#EXTINF:-1,Canal\nhttp://127.0.0.1:1/" + name + ".ts\n"))
+		})
+	}
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	base := &stubRepoProvider{id: "github", status: StatusEnabled, cands: []Candidate{
+		{URL: "https://github.com/acme/tv", Title: "acme/tv", Provider: "github", QueryID: "q1:tree"},
+	}}
+	p := &stubTreeProvider{stubRepoProvider: base, files: []Candidate{
+		{URL: srv.URL + "/lists/a.m3u", Title: "acme/tv:lists/a.m3u", KindHint: contract.KindPlaylistM3U},
+		{URL: srv.URL + "/lists/b.m3u", Title: "acme/tv:lists/b.m3u", KindHint: contract.KindPlaylistM3U},
+		{URL: srv.URL + "/lists/c.m3u", Title: "acme/tv:lists/c.m3u", KindHint: contract.KindPlaylistM3U},
+	}}
+	st := testRunSettings()
+	st.MaxRepositories = 4
+	st.MaxCandidates = 2
+	dir := t.TempDir()
+	rep, err := Run(context.Background(), RunOptions{
+		Settings:  st,
+		Providers: []Provider{p},
+		Seeds:     []string{"iptv"},
+		Crawler:   testCrawler(loopbackFetcher(2*time.Second, 2, nil), CrawlerOptions{}),
+		StateDir:  dir,
+		RunID:     "run-tree-trunc",
+		Now:       fixedNow,
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if hits.Load() != 1 || len(rep.Candidates) != 2 || len(rep.Documents) != 1 {
+		t.Fatalf("truncamiento de árbol inefectivo: hits=%d candidatos=%d documentos=%d", hits.Load(), len(rep.Candidates), len(rep.Documents))
+	}
+	if rep.BudgetExhausted != 2 || rep.Truncated != 2 || rep.Totals.Repositories != 1 {
+		t.Fatalf("conteos = budget:%d total:%d repos:%d", rep.BudgetExhausted, rep.Truncated, rep.Totals.Repositories)
+	}
+	found := false
+	for _, c := range rep.Candidates {
+		if c.Tree > 0 {
+			found = true
+			if c.Tree != 3 || c.TreeTruncated != 2 {
+				t.Fatalf("candidato-repositorio sin truncamiento visible: %#v", c)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("no se encontró el candidato-repositorio expandido: %#v", rep.Candidates)
+	}
+	prov := readProvenanceText(t, dir, "run-tree-trunc")
+	if got := strings.Count(prov, `"reason":"budget_exhausted"`); got != 2 {
+		t.Fatalf("procedencia con budget_exhausted = %d, quiero 2: %s", got, prov)
+	}
+}
+
+// DEF-04: los descartes por límite también aplican redacción D6: sin credenciales,
+// tokens, query values ni fragmentos en procedencia ni en el informe.
+func TestRunDepthTruncationRedactsSensitiveReferences(t *testing.T) {
+	const (
+		secretUser = "secretpw"
+		secretTok  = "SECRETTOKEN"
+	)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/robots.txt", func(w http.ResponseWriter, _ *http.Request) { http.NotFound(w, nil) })
+	mux.HandleFunc("/root.html", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(`<html><body><a href="/level1.html">uno</a></body></html>`))
+	})
+	mux.HandleFunc("/level1.html", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(`<html><body><a href="http://user:` + secretUser + `@127.0.0.1:1/private/list.m3u?token=` + secretTok + `#frag">sensible</a></body></html>`))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	st := testRunSettings()
+	st.MaxDepth = 1
+	st.AllowedContentTypes = []string{"", "text/html", "text/plain", "audio/x-mpegurl"}
+	p := &stubRepoProvider{id: "github", status: StatusEnabled, cands: []Candidate{
+		{URL: srv.URL + "/root.html", Provider: "github", QueryID: "q1:redact"},
+	}}
+	dir := t.TempDir()
+	rep, err := Run(context.Background(), RunOptions{
+		Settings:  st,
+		Providers: []Provider{p},
+		Seeds:     []string{"iptv"},
+		Crawler:   testCrawler(loopbackFetcher(2*time.Second, 2, nil), CrawlerOptions{}),
+		StateDir:  dir,
+		RunID:     "run-redact",
+		Now:       fixedNow,
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if rep.DepthExceeded != 1 || rep.Truncated != 1 {
+		t.Fatalf("se esperaba una referencia omitida: %#v", rep)
+	}
+	reportJSON := string(mustReadFile(t, filepath.Join(dir, "run-redact", "report.json")))
+	for name, text := range map[string]string{
+		"provenance.jsonl": readProvenanceText(t, dir, "run-redact"),
+		"report.json":      reportJSON,
+	} {
+		if strings.Contains(text, secretUser) || strings.Contains(text, secretTok) || strings.Contains(text, "user:") || strings.Contains(text, "frag") {
+			t.Fatalf("%s filtra datos sensibles: %s", name, text)
+		}
+	}
+}
+
+func mustReadFile(t *testing.T, path string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("leer %s: %v", path, err)
+	}
+	return data
+}
+
+// DEF-04: reanudar conserva los descartes por profundidad ya registrados y no
+// vuelve a descargar tareas terminales.
+func TestRunMaxDepthResumeKeepsTruncationState(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/robots.txt", func(w http.ResponseWriter, _ *http.Request) { http.NotFound(w, nil) })
+	var level1Hits, deeperHits atomic.Int64
+	mux.HandleFunc("/root.html", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(`<html><body><a href="/level1.html">uno</a></body></html>`))
+	})
+	mux.HandleFunc("/level1.html", func(w http.ResponseWriter, _ *http.Request) {
+		level1Hits.Add(1)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(`<html><body><a href="/level2.html">dos</a></body></html>`))
+	})
+	mux.HandleFunc("/level2.html", func(w http.ResponseWriter, _ *http.Request) {
+		deeperHits.Add(1)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(`<html><body>profundo</body></html>`))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	st := testRunSettings()
+	st.MaxDepth = 1
+	st.AllowedContentTypes = []string{"", "text/html", "text/plain", "audio/x-mpegurl"}
+	dir := t.TempDir()
+	opts := RunOptions{
+		Settings: st,
+		Seeds:    []string{"iptv"},
+		StateDir: dir,
+		RunID:    "run-depth-resume",
+		Now:      fixedNow,
+	}
+	opts.Providers = []Provider{&stubRepoProvider{id: "github", status: StatusEnabled, cands: []Candidate{
+		{URL: srv.URL + "/root.html", Provider: "github", QueryID: "q1:resume"},
+	}}}
+	opts.Crawler = testCrawler(loopbackFetcher(2*time.Second, 2, nil), CrawlerOptions{})
+	first, err := Run(context.Background(), opts)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if first.DepthExceeded != 1 || level1Hits.Load() != 1 || deeperHits.Load() != 0 {
+		t.Fatalf("primera corrida: truncados=%d hits1=%d hits2=%d", first.DepthExceeded, level1Hits.Load(), deeperHits.Load())
+	}
+	provBefore := readProvenanceText(t, dir, "run-depth-resume")
+	if got := strings.Count(provBefore, `"reason":"depth_exceeded"`); got != 1 {
+		t.Fatalf("procedencia inicial con depth_exceeded = %d: %s", got, provBefore)
+	}
+
+	opts.Providers = []Provider{&stubRepoProvider{id: "github", status: StatusEnabled, cands: []Candidate{
+		{URL: srv.URL + "/root.html", Provider: "github", QueryID: "q1:resume"},
+	}}}
+	opts.Crawler = testCrawler(loopbackFetcher(2*time.Second, 2, nil), CrawlerOptions{})
+	opts.Resume = true
+	second, err := Run(context.Background(), opts)
+	if err != nil {
+		t.Fatalf("Run resume: %v", err)
+	}
+	if len(second.Documents) != 0 || second.Rejected != 0 || second.Truncated != 0 {
+		t.Fatalf("la reanudación reprocesó trabajo: documentos=%d rejected=%d truncados=%d", len(second.Documents), second.Rejected, second.Truncated)
+	}
+	if level1Hits.Load() != 1 || deeperHits.Load() != 0 {
+		t.Fatalf("la reanudación volvió a descargar: hits1=%d hits2=%d", level1Hits.Load(), deeperHits.Load())
+	}
+	provAfter := readProvenanceText(t, dir, "run-depth-resume")
+	if got := strings.Count(provAfter, `"reason":"depth_exceeded"`); got != 1 {
+		t.Fatalf("procedencia tras reanudar con depth_exceeded = %d: %s", got, provAfter)
+	}
+}
+
+// DEF-04: el detalle individual de truncamientos está acotado; el excedente se
+// conserva en un resumen con el conteo total y el motivo, sin crecimiento ilimitado.
+func TestRunTruncationDetailIsBoundedWithSummary(t *testing.T) {
+	const total = maxDetailedLimitDiscards + 2
+	mux := http.NewServeMux()
+	mux.HandleFunc("/robots.txt", func(w http.ResponseWriter, _ *http.Request) { http.NotFound(w, nil) })
+	mux.HandleFunc("/root.html", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		var b strings.Builder
+		b.WriteString("<html><body>")
+		for i := 0; i < total; i++ {
+			b.WriteString(`<a href="/ref/`)
+			b.WriteString(strconv.Itoa(i))
+			b.WriteString(`.html">r</a>`)
+		}
+		b.WriteString("</body></html>")
+		_, _ = w.Write([]byte(b.String()))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	st := testRunSettings()
+	st.MaxDepth = 0
+	st.AllowedContentTypes = []string{"", "text/html", "text/plain", "audio/x-mpegurl"}
+	p := &stubRepoProvider{id: "github", status: StatusEnabled, cands: []Candidate{
+		{URL: srv.URL + "/root.html", Provider: "github", QueryID: "q1:bounded"},
+	}}
+	dir := t.TempDir()
+	rep, err := Run(context.Background(), RunOptions{
+		Settings:  st,
+		Providers: []Provider{p},
+		Seeds:     []string{"iptv"},
+		Crawler:   testCrawler(loopbackFetcher(2*time.Second, 2, nil), CrawlerOptions{}),
+		StateDir:  dir,
+		RunID:     "run-bounded",
+		Now:       fixedNow,
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if rep.DepthExceeded != total || rep.Truncated != total {
+		t.Fatalf("conteo total = depth:%d trunc:%d, quiero %d", rep.DepthExceeded, rep.Truncated, total)
+	}
+	if len(rep.Documents) != 1 || rep.Documents[0].ReferencesOmitted != total {
+		t.Fatalf("documento = %#v", rep.Documents)
+	}
+	prov := readProvenanceText(t, dir, "run-bounded")
+	if got := strings.Count(prov, `"reason":"depth_exceeded"`); got != maxDetailedLimitDiscards+1 {
+		t.Fatalf("registros detallados+resumen = %d, quiero %d", got, maxDetailedLimitDiscards+1)
+	}
+	if !strings.Contains(prov, `"omitted_total":"`+strconv.Itoa(total)+`"`) ||
+		!strings.Contains(prov, `"omitted_unwritten":"2"`) {
+		t.Fatalf("resumen de truncamiento ausente: %s", prov)
 	}
 }

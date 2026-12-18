@@ -120,6 +120,15 @@ type Validation struct {
 	StabilityWindow  Duration `json:"stability_window"`
 	MinTracks        int      `json:"min_tracks"`
 	DecodeErrorRatio float64  `json:"decode_error_ratio"`
+	// DecodeSamplePackets es el tope global de paquetes de la invocación única de
+	// L4 (`-read_intervals %+#N`) (default 200).
+	DecodeSamplePackets int `json:"decode_sample_packets"`
+	// DecodeMinPackets es el mínimo de unidades computables por pista para
+	// evaluar su ratio de errores de decodificación (default 10).
+	DecodeMinPackets int `json:"decode_min_packets"`
+	// SlowStartThreshold es el TTFB máximo del intento exitoso de entrada antes
+	// de emitir play.slow_start (default 5s).
+	SlowStartThreshold Duration `json:"slow_start_threshold"`
 	// MeasureSlack es el margen añadido a la ventana de avance al medir sobre un
 	// buffer local prefetcheado (default 1s).
 	MeasureSlack Duration `json:"measure_slack"`
@@ -127,6 +136,13 @@ type Validation struct {
 
 // DefaultMeasureSlack es el margen documentado para la medición local de L5.
 const DefaultMeasureSlack Duration = Duration(time.Second)
+
+// Defaults documentados de la métrica de decodificación y del arranque lento.
+const (
+	DefaultDecodeSamplePackets int      = 200
+	DefaultDecodeMinPackets    int      = 10
+	DefaultSlowStartThreshold  Duration = Duration(5 * time.Second)
+)
 
 type Export struct {
 	IncludeWarnings bool   `json:"include_warnings"`
@@ -182,14 +198,17 @@ func Default() Config {
 			MaxManifestSegments:  DefaultMaxManifestSegments,
 		},
 		Validation: Validation{
-			AdvanceWindow:    Duration(2 * time.Second),
-			AdvanceWindowMax: Duration(20 * time.Second),
-			AdvanceMinMedia:  Duration(1 * time.Second),
-			AdvanceMinUnits:  2,
-			StabilityWindow:  Duration(10 * time.Second),
-			MinTracks:        1,
-			DecodeErrorRatio: 0.05,
-			MeasureSlack:     DefaultMeasureSlack,
+			AdvanceWindow:       Duration(2 * time.Second),
+			AdvanceWindowMax:    Duration(20 * time.Second),
+			AdvanceMinMedia:     Duration(1 * time.Second),
+			AdvanceMinUnits:     2,
+			StabilityWindow:     Duration(10 * time.Second),
+			MinTracks:           1,
+			DecodeErrorRatio:    0.05,
+			DecodeSamplePackets: DefaultDecodeSamplePackets,
+			DecodeMinPackets:    DefaultDecodeMinPackets,
+			SlowStartThreshold:  DefaultSlowStartThreshold,
+			MeasureSlack:        DefaultMeasureSlack,
 		},
 		Export:    Export{IncludeWarnings: false, Output: "ListaIPTV.m3u"},
 		Journal:   Journal{Dir: "runs", KeepRuns: 5, State: false},
@@ -354,6 +373,28 @@ func (c Config) Validate() error {
 	}
 	if c.Validation.DecodeErrorRatio < 0 || c.Validation.DecodeErrorRatio > 1 {
 		return fail("validate", "decode_error_ratio", c.Validation.DecodeErrorRatio, "rango 0–1")
+	}
+	if c.Validation.DecodeSamplePackets < 50 || c.Validation.DecodeSamplePackets > 300 {
+		return fail("validate", "decode_sample_packets", c.Validation.DecodeSamplePackets, "rango 50–300")
+	}
+	if c.Limits.ProbeOutputBytes < 1024*int64(c.Validation.DecodeSamplePackets) {
+		return fail("limits", "probe_output_bytes", c.Limits.ProbeOutputBytes,
+			"debe ser ≥ 1024 × validate.decode_sample_packets")
+	}
+	if c.Validation.DecodeMinPackets < 5 || c.Validation.DecodeMinPackets > c.Validation.DecodeSamplePackets {
+		return fail("validate", "decode_min_packets", c.Validation.DecodeMinPackets,
+			"rango 5–validate.decode_sample_packets")
+	}
+	if d(c.Validation.SlowStartThreshold) <= 0 {
+		return fail("validate", "slow_start_threshold", d(c.Validation.SlowStartThreshold), "debe ser > 0")
+	}
+	sniffBudget := d(c.Transport.ReadTimeout)
+	if total < sniffBudget {
+		sniffBudget = total
+	}
+	if d(c.Validation.SlowStartThreshold) >= sniffBudget {
+		return fail("validate", "slow_start_threshold", d(c.Validation.SlowStartThreshold),
+			"debe ser < min(transport.read_timeout, retry.total_timeout)")
 	}
 	if err := pos("validate", "measure_slack", d(c.Validation.MeasureSlack)); err != nil {
 		return err

@@ -243,6 +243,7 @@ const (
 	PlayBitrateDeviation    WarningCode = "play.bitrate_deviation"
 	PlayDecodeErrorsLow     WarningCode = "play.decode_errors_low"
 	PlayTrackMissing        WarningCode = "play.track_missing"
+	PlayTrackUnobserved     WarningCode = "play.track_unobserved"
 	// meta.*
 	MetaNoLogo        WarningCode = "meta.no_logo"
 	MetaNoEPGMatch    WarningCode = "meta.no_epg_match"
@@ -342,11 +343,24 @@ type Track struct {
 	Codec string
 }
 
+// ProbeTrackDecode es la métrica de decodificación observada por pista en la
+// invocación única de L4.
+type ProbeTrackDecode struct {
+	StreamIndex int    // índice de pista de ffprobe
+	Type        string // "video" | "audio"
+	Units       int    // U_t: paquetes computables de la muestra
+	Frames      int    // F_t: frames con timestamp numérico menos frames de paquetes con flag D
+	Errors      int    // E_t: paquetes computables sin frame propio
+}
+
 // ProbeResult es L4: pistas detectadas. Nunca demuestra avance.
 type ProbeResult struct {
-	Level    Level // L4 como máximo
-	Tracks   []Track
-	Warnings []Warning
+	Level                 Level // L4 como máximo
+	Tracks                []Track
+	Warnings              []Warning
+	OutputTruncated       bool // stdout de ffprobe excedió limits.probe_output_bytes
+	DecodeMetricAvailable bool // la salida trae una estructura de paquetes/frames reconocida
+	TrackDecode           []ProbeTrackDecode
 }
 
 // ProbeRequest es la entrada de ffprobe: un archivo local ya obtenido por nuestro
@@ -440,6 +454,10 @@ type FetchResponse struct {
 	Header   http.Header
 	Body     io.ReadCloser
 	FinalURL string // tras redirecciones; base para resolver relativas
+	// FirstByte es el TTFB del intento de obtención que entregó el primer byte del
+	// cuerpo: desde el inicio del intento hasta la primera lectura con n > 0.
+	// 0 significa no observado (respuesta no 2xx, cuerpo vacío o ruta local).
+	FirstByte time.Duration
 }
 
 // Fetcher realiza una petición HTTP simple. El reintento vive en la capa de validación.

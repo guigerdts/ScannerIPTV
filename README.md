@@ -715,29 +715,70 @@ Evidencia: `internal/e2e/*_test.go` con medios reales generados por `ffmpeg` en 
 
 ## 15. Criterios de aceptación (`R18`)
 
-Ninguno se marca sin evidencia reproducible.
+Ninguno se marca sin evidencia reproducible. La evidencia citada es la suite local
+(`CGO_ENABLED=0 go test ./... -count=1`, `go vet ./...`; detalle en §19.1 y en
+`docs/auditoria/INFORME-FINAL-AUDITORIA.md` §2, §5–§7) o una corrida real documentada.
 
-- [ ] A1 Ejecuta localmente en el Ubuntu de Termux
-- [ ] A2 Detecta formatos por contenido, no por extensión
-- [ ] A3 Acepta M3U y M3U8, extendidas, y distingue manifiestos HLS
+- [x] A1 Ejecuta localmente en el Ubuntu de Termux — `go version go1.27.4 android/arm64`, `make build`
+  y suite completa en verde; entorno medido en §19 y en el informe de auditoría §1.
+- [x] A2 Detecta formatos por contenido, no por extensión — `internal/detect`:
+  `TestDetectExtensionIsOnlyAHint`, `TestDetectMPEGTS`, `TestDetectHLSMasterAndMedia`,
+  `TestDetectDASHAndXMLTV`; `TestInspectHonorsConfiguredSniffForHLSMaster`.
+- [x] A3 Acepta M3U y M3U8, extendidas, y distingue manifiestos HLS — `internal/m3u`:
+  `TestParseQuotedAttrs`, `TestDirectiveRoundTripAndClasses`, `TestOutputContractFixtureRoundTrip`;
+  `internal/adapters/hls` y `TestFlowA_M3UFunctionalHLS` (`internal/e2e`).
 - [x] A4 W3U se clasifica como **formato no soportado** con motivo explícito (sin adaptador): no condiciona
-  el cierre; un catálogo JSON es un requisito distinto y no se confunde con W3U
+  el cierre; un catálogo JSON es un requisito distinto y no se confunde con W3U — `internal/adapters/w3u`:
+  `TestCurrentReportsUnsupportedFormat`, `TestUnsupportedErrorIsUnsupported`,
+  `TestCurrentReportsUnsupportedFormatNoGate`.
 - [x] A5 Acepta URLs remotas HTTP/S y Xtream (probado localmente con servidores de prueba propios,
   `internal/source`, `internal/adapters/xtream`); portales adicionales solo con soporte verificado. La
-  ejecución contra fuentes externas autorizadas queda a cargo del operador y no se infiere de A-D1/A-D7/A-D8.
-- [ ] A6 Distingue listas, manifiestos HLS/DASH, medios TS y XMLTV
-- [ ] A7 Analiza y normaliza metadatos sin romper la reproducción
-- [ ] A8 Valida contenido multimedia, no solo conectividad
-- [ ] A9 Distingue fallos temporales de permanentes
-- [ ] A10 Implementa reintentos y límites seguros
-- [ ] A11 Procesa listas grandes con consumo controlado
-- [ ] A12 Genera M3U extendido UTF-8 con escritura atómica
-- [ ] A13 Exporta M3U8 equivalente y otros formatos solo si están implementados y probados
-- [ ] A14 Mantiene XMLTV/EPG como archivo auxiliar separado
-- [ ] A15 El archivo final contiene solo canales que superaron el criterio de validación
-- [ ] A18 Pruebas automatizadas e integración ejecutadas y documentadas
-- [ ] A19 Sin dependencia de otro proyecto y sin modificar aplicaciones externas
-- [ ] A20 Sin defectos críticos ocultos ni capacidades declaradas sin evidencia
+  ejecución contra fuentes externas autorizadas queda a cargo del operador y no se infiere de A-D1/A-D7/A-D8 —
+  `TestGetReturnsBodyAndFinalURL`, `TestFlowF_XtreamLocal`, `TestGetLoopbackBlockedByDefault`.
+- [x] A6 Distingue listas, manifiestos HLS/DASH, medios TS y XMLTV — `TestDetectPlaylist`,
+  `TestDetectHLSMasterAndMedia`, `TestDetectDASHAndXMLTV`, `TestDetectMPEGTS`, `TestDetectDirectContainers`;
+  `TestInspectDASHRecordsSegmentResourceEvidence`.
+- [x] A7 Analiza y normaliza metadatos sin romper la reproducción — `TestMetadataWarningsNeverDegrade`,
+  `TestMetadataWarningsDoNotAffectState`, `TestFlowG_XMLTVMetadataWarnings`, `TestParseAttrsPreservesOrderAndDuplicates`.
+- [x] A8 Valida contenido multimedia, no solo conectividad — L5 con parser propio:
+  `TestMeasureTSAdvances`, `TestMeasureFMP4Advances`, `TestFlowA_M3UFunctionalHLS`,
+  `TestPlaySlowStart`; corrida real con `advance.ok` en el informe de descubrimiento 2026-12-15.
+- [x] A9 Distingue fallos temporales de permanentes — `TestGetStatusClassification`,
+  `TestRetryPolicyRetriesTransientThenSucceeds`, `TestRevalidateNetworkFailureIsUnstable`,
+  `TestPlaySegmentRetryRecovered`.
+- [x] A10 Implementa reintentos y límites seguros — `TestGetRespectsRetryAfter`,
+  `TestRetryPolicyStopsWhenTotalTimeoutExceededByRetryAfter`, `TestGetSniffBoundedInfiniteStreamDoesNotBlock`,
+  `TestLocalGetRejectsMissingLimit`, `TestRedirectCrossOriginStripsSensitiveHeaders`.
+- [ ] A11 Procesa listas grandes con consumo controlado — los límites están implementados y probados
+  (`TestReadLimited`, `TestInspectHonorsConfiguredSniffForHLSMaster`), pero no hay medición de carga con
+  una lista grande real; el informe de auditoría §5.2 lo registra como parcial. Permanece abierto.
+- [x] A12 Genera M3U extendido UTF-8 con escritura atómica — `TestWriterOrdersBySeq`,
+  `TestVerifyRejectsBadArtifacts`, `TestPublishWritesAndVerifies`,
+  `TestPublishVerifyFailureKeepsDestination`, `TestPublishAtomicUnderConcurrentWritersAndReaders`,
+  `TestPublishContextCancelImmediatelyBeforeRenameKeepsDestination`.
+- [x] A13 Exporta M3U8 equivalente y otros formatos solo si están implementados y probados —
+  `TestOutputContractFixtureRoundTrip`, `TestRoundTripEXTINF`, `TestCRLFAndBlankLines`; no se declara
+  ningún otro formato de exportación.
+- [x] A14 Mantiene XMLTV/EPG como archivo auxiliar separado — `internal/epg`:
+  `TestParseValidGuide`, `TestParseRejectsWrongRoot`, `TestParseRejectsExceededLimit`;
+  `TestFlowG_XMLTVMetadataWarnings`.
+- [x] A15 El archivo final contiene solo canales que superaron el criterio de validación — `TestD5ExportMatrix`,
+  `TestRunPublishesFunctionalAndClassifiesFailures`, `TestRunWithoutExportableFailsAndPublishesNothing`,
+  `TestDRMDirectiveNeverExported`.
+- [x] A18 Pruebas automatizadas e integración ejecutadas y documentadas — `go test ./... -count=1` y
+  `go vet ./...` en verde (informe de auditoría §2: 413 `PASS`, 0 `FAIL`, 2 `SKIP` de red real);
+  `internal/e2e` cubre flujos HLS/fMP4/DASH/Xtream/XMLTV y D5. `-race` está bloqueado por entorno en
+  `android/arm64` y se ejecuta en CI Linux (`.github/workflows/race.yml`), documentado en §19.1.
+- [x] A19 Sin dependencia de otro proyecto y sin modificar aplicaciones externas — `go.mod` declara solo
+  `golang.org/x/net` y `golang.org/x/text` (indirecto), sin reproductores; verificado en el informe de
+  auditoría §5.2 y reproducible con `cat go.mod`.
+- [ ] A20 Sin defectos críticos ocultos ni capacidades declaradas sin evidencia — no se marca automáticamente.
+  DEF-04 quedó **corregido y verificado**: `discardByLimit` registra motivos tipados, contadores y
+  procedencia redactada, con pruebas reproducibles en `internal/discovery/run_test.go`. Permanecen como
+  observaciones abiertas del informe independiente `docs/auditoria/2026-12-18-informe-auditoria-independiente.md`:
+  la evidencia original de CA-01/CA-04/CA-08 no está disponible y N1/N4 se corrigieron en la ronda posterior
+  con `docs/auditoria/2026-12-18-correcciones-n1-n4.md`. No hay defecto crítico confirmado de seguridad,
+  exportación ni L5, pero el cierre formal queda supeditado a esa revisión.
 
 ### 15.1 Criterios de descubrimiento (v2)
 

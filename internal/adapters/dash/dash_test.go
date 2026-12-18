@@ -3,6 +3,7 @@ package dash
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"scanneriptv/internal/apperr"
 	"scanneriptv/internal/contract"
@@ -123,6 +124,59 @@ func TestParseTimelineContinuation(t *testing.T) {
 	}
 	if rep.Initialization != "" {
 		t.Errorf("sin @initialization no debe haber inicialización: %q", rep.Initialization)
+	}
+	wantDur := []time.Duration{1000 * time.Second, 2000 * time.Second, 2000 * time.Second, 500 * time.Second, 500 * time.Second}
+	if len(rep.SegmentDurations) != len(wantDur) {
+		t.Fatalf("duraciones: %v, se esperaban %v", rep.SegmentDurations, wantDur)
+	}
+	for i := range wantDur {
+		if rep.SegmentDurations[i] != wantDur[i] {
+			t.Errorf("duración %d: %s, se esperaba %s", i, rep.SegmentDurations[i], wantDur[i])
+		}
+	}
+}
+
+// SegmentList@duration se expone por segmento en SegmentDurations, paralelo a
+// SegmentURLs. Sin @duration la duración queda desconocida (cero), nunca inventada.
+func TestParseSegmentListDurations(t *testing.T) {
+	src := `<MPD xmlns="urn:mpeg:dash:schema:mpd:2011">
+  <Period>
+    <AdaptationSet mimeType="audio/mp4">
+      <Representation id="a1" bandwidth="128000">
+        <SegmentList timescale="48000" duration="4800">
+          <Initialization sourceURL="init.mp4"/>
+          <SegmentURL media="s1.m4s"/>
+          <SegmentURL media="s2.m4s"/>
+        </SegmentList>
+      </Representation>
+    </AdaptationSet>
+  </Period>
+</MPD>`
+	m, err := Parse("https://h/manifest.mpd", strings.NewReader(src))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	rep := m.Representations[0]
+	if len(rep.SegmentDurations) != 2 {
+		t.Fatalf("duraciones: %v", rep.SegmentDurations)
+	}
+	for i, d := range rep.SegmentDurations {
+		if d != 100*time.Millisecond {
+			t.Errorf("duración %d: %s, se esperaba 100ms", i, d)
+		}
+	}
+
+	sinDur := `<MPD xmlns="urn:mpeg:dash:schema:mpd:2011"><Period><AdaptationSet>
+      <Representation id="a1" bandwidth="128000">
+        <SegmentList timescale="48000"><SegmentURL media="s1.m4s"/></SegmentList>
+      </Representation></AdaptationSet></Period></MPD>`
+	m, err = Parse("https://h/manifest.mpd", strings.NewReader(sinDur))
+	if err != nil {
+		t.Fatalf("parse sin duration: %v", err)
+	}
+	rep = m.Representations[0]
+	if len(rep.SegmentDurations) != 1 || rep.SegmentDurations[0] != 0 {
+		t.Fatalf("sin @duration la duración debe ser 0: %v", rep.SegmentDurations)
 	}
 }
 

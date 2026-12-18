@@ -1,9 +1,11 @@
 package e2e
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
+	"scanneriptv/internal/classify"
 	"scanneriptv/internal/contract"
 )
 
@@ -13,24 +15,29 @@ func makeTSNamed(t *testing.T, dir, name string, dur int) {
 	ffmpegRun(t, append(lavfiArgs(dur), "-f", "mpegts", filepath.Join(dir, name))...)
 }
 
-// makeDiscontinuousHLS construye una media playlist HLS con dos segmentos reales y
-// una discontinuidad declarada entre ellos (#EXT-X-DISCONTINUITY). La duración de
-// target es 2s para que la ventana de avance sea 4s y el segmento posterior (6s)
-// pueda demostrar avance por sí mismo.
+// makeDiscontinuousHLS construye una media playlist HLS real con un primer
+// tramo de un solo segmento, una discontinuidad declarada y dos segmentos
+// posteriores contiguos. Con N2 el avance se mide en el tramo posterior al
+// salto, que es el único con dos segmentos: la advertencia es aplicable.
 func makeDiscontinuousHLS(t *testing.T, dir string) string {
 	t.Helper()
-	makeTSNamed(t, dir, "a.ts", 6)
-	makeTSNamed(t, dir, "b.ts", 6)
+	// Tres segmentos reales con PTS continuos generados como HLS.
+	ffmpegRun(t, append(lavfiArgs(6),
+		"-f", "hls", "-hls_time", "2", "-hls_list_size", "0",
+		"-hls_segment_filename", filepath.Join(dir, "run%d.ts"),
+		filepath.Join(dir, "run.m3u8"))...)
 	return writeFile(t, dir, "disc.m3u8",
 		"#EXTM3U\n"+
 			"#EXT-X-VERSION:3\n"+
 			"#EXT-X-TARGETDURATION:2\n"+
 			"#EXT-X-MEDIA-SEQUENCE:0\n"+
-			"#EXTINF:6.0,\n"+
-			"a.ts\n"+
+			"#EXTINF:2.0,\n"+
+			"run0.ts\n"+
 			"#EXT-X-DISCONTINUITY\n"+
-			"#EXTINF:6.0,\n"+
-			"b.ts\n"+
+			"#EXTINF:2.0,\n"+
+			"run1.ts\n"+
+			"#EXTINF:2.0,\n"+
+			"run2.ts\n"+
 			"#EXT-X-ENDLIST\n")
 }
 
@@ -76,8 +83,18 @@ func TestD5ExportMatrix(t *testing.T) {
 		if states["functional_with_warnings"] == nil {
 			t.Errorf("falta functional_with_warnings en el journal: %#v", states)
 		}
+		if states["unstable"] != nil {
+			t.Errorf("la discontinuidad declarada no debe producir unstable: %#v", states)
+		}
 	} else {
 		t.Fatalf("summary sin estados: %#v", summary)
+	}
+	events := eventsOf(t, cfg.Journal.Dir)
+	if !contains(events, string(contract.PlayTimestampDiscont)) {
+		t.Errorf("el canal advertido debe registrar %s en events.jsonl", contract.PlayTimestampDiscont)
+	}
+	if contains(events, classify.CodeStabilityFailed) {
+		t.Errorf("la discontinuidad declarada no debe registrar %s: %s", classify.CodeStabilityFailed, events)
 	}
 	pl := parsePlaylist(t, out)
 	if got := names(pl); len(got) != 1 || got[0] != "Funcional" {
@@ -122,5 +139,61 @@ func TestD5ExportMatrix(t *testing.T) {
 	code5, stderr5, _ := scan(t, configFile(t, testConfig(t)), "--input", list, "--include-warnings", "--strict")
 	if code5 != 2 {
 		t.Fatalf("combinación inválida debe dar exit 2, fue %d\n%s", code5, stderr5)
+	}
+}
+
+// Integración completa L5 → revalidación → clasificación → D5 con el manifiesto
+// [s0, D s1, s2]: el único tramo con dos segmentos es el posterior al salto,
+// tanto en la primera ventana como en la revalidación. El estado queda
+// functional_with_warnings y D5 lo excluye por defecto pero lo exporta con
+// --include-warnings.
+func TestDiscontinuityIntegrationL5RevalidationD5(t *testing.T) {
+	dir := t.TempDir()
+	makeDiscontinuousHLS(t, dir)
+	srv := serveDir(t, dir)
+	list := writeFile(t, t.TempDir(), "lista.m3u",
+		"#EXTM3U\n#EXTINF:-1,Discontinuo\n"+srv.URL+"/disc.m3u8\n")
+
+	// D5 por defecto: functional_with_warnings no se exporta (exit 1).
+	cfg := testConfig(t)
+	code, stderr, out := scan(t, configFile(t, cfg), "--input", list)
+	if code != 1 {
+		t.Fatalf("D5 por defecto debe excluir el advertido: exit %d\n%s", code, stderr)
+	}
+	if _, err := os.Stat(out); err == nil {
+		t.Fatalf("no debía publicarse salida sin canal exportable: %s", out)
+	}
+	summary := journalSummary(t, cfg.Journal.Dir)
+	states, _ := summary["states"].(map[string]any)
+	if states == nil || states["functional_with_warnings"] == nil {
+		t.Fatalf("se esperaba functional_with_warnings en el journal: %#v", summary)
+	}
+	if states["unstable"] != nil {
+		t.Fatalf("la discontinuidad declarada no debe producir unstable: %#v", states)
+	}
+	if warns, _ := summary["warnings"].(map[string]any); warns != nil {
+		if got := warns[string(contract.PlayTimestampDiscont)]; got != float64(1) {
+			t.Fatalf("play.timestamp_discontinuity registrada %v veces, se esperaba 1: %#v", got, warns)
+		}
+	}
+	events := eventsOf(t, cfg.Journal.Dir)
+	if !contains(events, string(contract.PlayTimestampDiscont)) {
+		t.Fatalf("falta %s en events.jsonl: %s", contract.PlayTimestampDiscont, events)
+	}
+	if contains(events, classify.CodeStabilityFailed) {
+		t.Fatalf("falso %s en events.jsonl: %s", classify.CodeStabilityFailed, events)
+	}
+
+	// Con --include-warnings el canal advertido se publica con integridad M3U.
+	code2, stderr2, out2 := scan(t, configFile(t, testConfig(t)), "--input", list, "--include-warnings")
+	if code2 != 0 {
+		t.Fatalf("--include-warnings exit %d\n%s", code2, stderr2)
+	}
+	pl := parsePlaylist(t, out2)
+	if got := names(pl); len(got) != 1 || got[0] != "Discontinuo" {
+		t.Fatalf("--include-warnings debe exportar el advertido: %v", got)
+	}
+	if n := verifyOutput(t, out2); n != 1 {
+		t.Fatalf("verificación de salida: %d entradas", n)
 	}
 }

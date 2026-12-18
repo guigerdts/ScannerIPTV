@@ -192,6 +192,7 @@ func (f *Fetcher) newHTTPRequest(ctx context.Context, req contract.FetchRequest)
 // Get realiza una única petición. Los errores de red se clasifican en la taxonomía
 // aprobada; un status >= 400 no devuelve cuerpo utilizable.
 func (f *Fetcher) Get(ctx context.Context, req contract.FetchRequest) (*contract.FetchResponse, error) {
+	started := time.Now()
 	hreq, ce := f.newHTTPRequest(ctx, req)
 	if ce != nil {
 		return nil, ce
@@ -229,12 +230,13 @@ func (f *Fetcher) Get(ctx context.Context, req contract.FetchRequest) (*contract
 		return nil, ce
 	}
 
-	return &contract.FetchResponse{
+	out := &contract.FetchResponse{
 		Status:   resp.StatusCode,
 		Header:   resp.Header,
-		Body:     newIdleBody(resp.Body, f.settings.Read),
 		FinalURL: final,
-	}, nil
+	}
+	out.Body = newFirstByteBody(newIdleBody(resp.Body, f.settings.Read), started, out)
+	return out, nil
 }
 
 // GetDetailed realiza una única petición y entrega también las respuestas no-2xx con
@@ -242,6 +244,7 @@ func (f *Fetcher) Get(ctx context.Context, req contract.FetchRequest) (*contract
 // para que un proveedor respete X-RateLimit/Retry-After sin reinterpretar el error del
 // transporte. Get conserva su comportamiento y su clasificación.
 func (f *Fetcher) GetDetailed(ctx context.Context, req contract.FetchRequest) (*contract.FetchResponse, error) {
+	started := time.Now()
 	hreq, ce := f.newHTTPRequest(ctx, req)
 	if ce != nil {
 		return nil, ce
@@ -273,13 +276,40 @@ func (f *Fetcher) GetDetailed(ctx context.Context, req contract.FetchRequest) (*
 			FinalURL: final,
 		}, nil
 	}
-	return &contract.FetchResponse{
+	out := &contract.FetchResponse{
 		Status:   resp.StatusCode,
 		Header:   resp.Header,
-		Body:     newIdleBody(resp.Body, f.settings.Read),
 		FinalURL: final,
-	}, nil
+	}
+	out.Body = newFirstByteBody(newIdleBody(resp.Body, f.settings.Read), started, out)
+	return out, nil
 }
+
+// firstByteBody observa el primer byte entregado por el cuerpo de una respuesta
+// 2xx y fija FetchResponse.FirstByte sin alterar bytes ni errores. Una respuesta
+// sin primer byte (cuerpo vacío, no 2xx o ruta local) deja el valor en 0.
+type firstByteBody struct {
+	rc    io.ReadCloser
+	start time.Time
+	resp  *contract.FetchResponse
+	once  sync.Once
+}
+
+func newFirstByteBody(rc io.ReadCloser, start time.Time, resp *contract.FetchResponse) io.ReadCloser {
+	return &firstByteBody{rc: rc, start: start, resp: resp}
+}
+
+func (b *firstByteBody) Read(p []byte) (int, error) {
+	n, err := b.rc.Read(p)
+	if n > 0 {
+		b.once.Do(func() {
+			b.resp.FirstByte = time.Since(b.start)
+		})
+	}
+	return n, err
+}
+
+func (b *firstByteBody) Close() error { return b.rc.Close() }
 
 // errBodyIdle es la causa tipada de un cuerpo que dejó de entregar bytes.
 func errBodyIdle(idle time.Duration) *contract.Error {
