@@ -253,7 +253,7 @@ func applyOverrides(cfg *config.Config, jobs, perHost int, timeout time.Duration
 	return cfg.Validate()
 }
 
-func version() string { return "iptvscan 0.2.0 (fase-2)" }
+func version() string { return "iptvscan 0.3.0 (producto ampliado)" }
 
 func usage(w io.Writer) {
 	fmt.Fprintln(w, `uso:
