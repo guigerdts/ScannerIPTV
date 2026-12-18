@@ -201,6 +201,72 @@ func (c *Catalog) Counts() (Counts, error) {
 	return out, nil
 }
 
+// HealthCandidates returns channels with a stored playback endpoint, newest
+// first. The full URL is returned only to in-process callers (the health
+// runner); CLI queries never expose it.
+func (c *Catalog) HealthCandidates(limit int) ([]HealthCandidate, error) {
+	ctx := context.Background()
+	rows, err := c.db.QueryContext(ctx, `
+		SELECT ch.channel_id, e.url, ch.redacted_url, ch.name, ch.tvg_id, ch.state
+		FROM channels ch
+		JOIN channel_endpoints e ON e.channel_id = ch.channel_id
+		ORDER BY ch.last_seen DESC, ch.channel_id ASC
+		LIMIT ?`, clampLimit(limit))
+	if err != nil {
+		return nil, fmt.Errorf("catalog: query health candidates: %w", err)
+	}
+	defer rows.Close()
+	out := []HealthCandidate{}
+	for rows.Next() {
+		var h HealthCandidate
+		if err := rows.Scan(&h.ChannelID, &h.URL, &h.RedactedURL, &h.Name, &h.TvgID, &h.State); err != nil {
+			return nil, fmt.Errorf("catalog: scan health candidate: %w", err)
+		}
+		out = append(out, h)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("catalog: iterate health candidates: %w", err)
+	}
+	return out, nil
+}
+
+// HealthChecks returns stored health observations, newest first. Full URLs are
+// never stored in this table.
+func (c *Catalog) HealthChecks(channelID string, limit int) ([]HealthCheckRecord, error) {
+	ctx := context.Background()
+	query := `
+		SELECT check_id, channel_id, checked_at, health_state, validation_state,
+		       latency_ms, advance_ok, evidence_summary
+		FROM health_checks`
+	args := []any{}
+	if strings.TrimSpace(channelID) != "" {
+		query += ` WHERE channel_id = ?`
+		args = append(args, channelID)
+	}
+	query += ` ORDER BY checked_at DESC, check_id ASC LIMIT ?`
+	args = append(args, clampLimit(limit))
+	rows, err := c.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("catalog: query health checks: %w", err)
+	}
+	defer rows.Close()
+	out := []HealthCheckRecord{}
+	for rows.Next() {
+		var h HealthCheckRecord
+		var advance int
+		if err := rows.Scan(&h.CheckID, &h.ChannelID, &h.CheckedAt, &h.HealthState, &h.ValidationState,
+			&h.LatencyMS, &advance, &h.EvidenceSummary); err != nil {
+			return nil, fmt.Errorf("catalog: scan health check: %w", err)
+		}
+		h.AdvanceOK = advance != 0
+		out = append(out, h)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("catalog: iterate health checks: %w", err)
+	}
+	return out, nil
+}
+
 func (c *Catalog) schemaVersion(ctx context.Context) int {
 	var version int
 	if err := c.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {

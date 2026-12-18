@@ -21,6 +21,9 @@ const timeFormat = "2006-01-02T15:04:05.000000000Z"
 
 func formatTime(t time.Time) string { return t.UTC().Format(timeFormat) }
 
+// FormatTime renders a UTC timestamp in the catalog's fixed-width format.
+func FormatTime(t time.Time) string { return formatTime(t) }
+
 func parseTime(s string) (time.Time, error) {
 	if s == "" {
 		return time.Time{}, fmt.Errorf("empty timestamp")
@@ -149,6 +152,30 @@ type Counts struct {
 	EPGProgrammes          int64 `json:"epg_programmes"`
 	EPGMatches             int64 `json:"epg_matches"`
 	ExportManifests        int64 `json:"export_manifests"`
+}
+
+// HealthCandidate is the minimal internal input for a bounded health check.
+// URL is the full playback URL from channel_endpoints and must never be logged
+// or emitted by the CLI; only redacted forms leave the process.
+type HealthCandidate struct {
+	ChannelID   string
+	URL         string
+	RedactedURL string
+	Name        string
+	TvgID       string
+	State       string
+}
+
+// HealthCheckRecord is a persisted health observation. It never stores a full URL.
+type HealthCheckRecord struct {
+	CheckID         string `json:"check_id"`
+	ChannelID       string `json:"channel_id"`
+	CheckedAt       string `json:"checked_at"`
+	HealthState     string `json:"health_state"`
+	ValidationState string `json:"validation_state"`
+	LatencyMS       int64  `json:"latency_ms"`
+	AdvanceOK       bool   `json:"advance_ok"`
+	EvidenceSummary string `json:"evidence_summary,omitempty"`
 }
 
 // ImportResult summarizes one transactional run-directory import.

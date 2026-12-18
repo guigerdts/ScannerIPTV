@@ -2,7 +2,9 @@ package catalog
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +14,55 @@ import (
 	"scanneriptv/internal/contract"
 	"scanneriptv/internal/discovery"
 )
+
+// RecordHealthCheck persists one bounded health observation. The full playback
+// URL is never written to this table; only the channel identity and a bounded
+// evidence summary are retained.
+func (c *Catalog) RecordHealthCheck(ctx context.Context, h HealthCheckRecord) (string, error) {
+	if c.readOnly {
+		return "", errors.New("catalog: health check recording not allowed on read-only catalog")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if strings.TrimSpace(h.ChannelID) == "" {
+		return "", errors.New("catalog: health check requires channel_id")
+	}
+	if strings.TrimSpace(h.HealthState) == "" {
+		return "", errors.New("catalog: health check requires health_state")
+	}
+	if strings.Contains(h.EvidenceSummary, "://") || strings.Contains(h.EvidenceSummary, "token=") {
+		return "", errors.New("catalog: health evidence summary must be redacted")
+	}
+	var nonce [16]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return "", fmt.Errorf("catalog: health check id: %w", err)
+	}
+	checkID := hex.EncodeToString(nonce[:])
+	now := formatTime(c.now())
+	checkedAt := h.CheckedAt
+	if checkedAt == "" {
+		checkedAt = now
+	}
+	if _, err := parseTime(checkedAt); err != nil {
+		return "", fmt.Errorf("catalog: invalid health check timestamp: %w", err)
+	}
+	advance := 0
+	if h.AdvanceOK {
+		advance = 1
+	}
+	_, err := c.db.ExecContext(ctx, `
+		INSERT INTO health_checks(check_id, channel_id, checked_at, health_state,
+			validation_state, latency_ms, advance_ok, evidence_summary, created_at)
+		VALUES(?,?,?,?,?,?,?,?,?)`,
+		checkID, h.ChannelID, checkedAt, sanitizeText(h.HealthState),
+		sanitizeText(h.ValidationState), h.LatencyMS, advance,
+		sanitizeText(h.EvidenceSummary), now)
+	if err != nil {
+		return "", fmt.Errorf("catalog: record health check: %w", err)
+	}
+	return checkID, nil
+}
 
 // ProjectChannel projects a channel with its full playback URL into the
 // catalog. Per D-A4, the full URL is written only to channel_endpoints.url; the

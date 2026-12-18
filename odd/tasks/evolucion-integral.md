@@ -17,7 +17,7 @@ S8. Publicación: commits descriptivos, push, merge seguro, tag y release; sin f
 
 - T1 — Consolidar baseline en rama de trabajo y commit inicial. S1. inline.
 - T2 — F1: `internal/catalog`, esquema, migraciones, importador, CLI `catalog`. S2. DONE: `modernc.org/sqlite` v1.46.2, schema_version 1, permisos 0600/0700, import idempotente, D6 Opción B, 6 pruebas reales PASS, CLI `init/import/query` verificado.
-- T3 — F2: `internal/health`, CLI `health`, configuración. S3. delegado directo.
+- T3 — F2: `internal/health`, CLI `health`, configuración. S3. DONE: `HealthState` propio, `app.ValidateChannel` aditivo, lotes acotados, persistencia en `health_checks`, CLI `health run/query`, 3+ pruebas reales PASS, suite completa verde.
 - T4 — F3: extensión `internal/epg`, CLI `epg`. S4. delegado directo.
 - T5 — F4: `internal/exportplan`, CLI `export`, manifiesto. S5. delegado directo.
 - T6 — F5: README, SPEC, AGENTS, docs y manual de usuario. S6. inline.

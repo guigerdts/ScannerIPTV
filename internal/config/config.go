@@ -54,7 +54,25 @@ type Config struct {
 	// Storage configures the optional SQLite catalog index (D-A3, D-A6). It is a
 	// closed schema section: unknown keys are rejected like the rest of Config.
 	Storage Storage `json:"storage"`
+	// Health configures the bounded, CLI-invoked health monitor (D-A7).
+	Health Health `json:"health"`
 }
+
+// Health configures the bounded health monitor. Health never changes
+// contract.State or the D5 export matrix (D-A7).
+type Health struct {
+	FailureThreshold int      `json:"failure_threshold"`
+	Window           Duration `json:"window"`
+	Limit            int      `json:"limit"`
+	Timeout          Duration `json:"timeout"`
+}
+
+const (
+	DefaultHealthFailureThreshold = 3
+	DefaultHealthWindow           = Duration(24 * time.Hour)
+	DefaultHealthLimit            = 10
+	DefaultHealthTimeout          = Duration(30 * time.Second)
+)
 
 type Detect struct {
 	MinConfidence float64 `json:"min_confidence"`
@@ -237,6 +255,12 @@ func Default() Config {
 			Path:          DefaultStoragePath,
 			BusyTimeout:   DefaultStorageBusyTimeout,
 			RetentionDays: DefaultStorageRetentionDays,
+		},
+		Health: Health{
+			FailureThreshold: DefaultHealthFailureThreshold,
+			Window:           DefaultHealthWindow,
+			Limit:            DefaultHealthLimit,
+			Timeout:          DefaultHealthTimeout,
 		},
 	}
 }
@@ -446,6 +470,18 @@ func (c Config) Validate() error {
 	}
 	if c.Storage.RetentionDays < 1 || c.Storage.RetentionDays > 3650 {
 		return fail("storage", "retention_days", c.Storage.RetentionDays, "range 1–3650")
+	}
+	if c.Health.FailureThreshold < 1 || c.Health.FailureThreshold > 100 {
+		return fail("health", "failure_threshold", c.Health.FailureThreshold, "range 1–100")
+	}
+	if d(c.Health.Window) <= 0 || d(c.Health.Window) > 30*24*time.Hour {
+		return fail("health", "window", c.Health.Window, "range (0s, 720h]")
+	}
+	if c.Health.Limit < 1 || c.Health.Limit > 10000 {
+		return fail("health", "limit", c.Health.Limit, "range 1–10000")
+	}
+	if d(c.Health.Timeout) <= 0 || d(c.Health.Timeout) > 10*time.Minute {
+		return fail("health", "timeout", c.Health.Timeout, "range (0s, 10m]")
 	}
 	return nil
 }
