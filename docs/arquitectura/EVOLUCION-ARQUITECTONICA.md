@@ -1,7 +1,7 @@
 # Evolución arquitectónica de ScannerIPTV
 
-- **Estado:** propuesta de arquitectura, pendiente de aprobación del propietario. No implementa cambios.
-- **Fecha:** 2026-12-17.
+- **Estado:** **ratificada e implementada** (F1–F4). El propietario aprobó D-A1…D-A10 el 2026-12-18 y autorizó la ejecución de las fases; F5 de documentación se entrega con el manual de usuario. El texto histórico de análisis se conserva como baseline de diseño; los estados finales están en `docs/auditoria/2026-12-18-decisiones-arquitectonicas.md`.
+- **Fecha:** 2026-12-17; ratificación e implementación 2026-12-18.
 - **Ámbito:** análisis de solo lectura del repositorio en `/root/ScannerIPTV` (cabecera `1090fd3`) y propuesta de evolución.
 - **Convenciones de evidencia:** `[VERIFICADO]` afirma un hecho observable en el código o la documentación del repositorio, con archivo/símbolo y, cuando aplica, línea. `[PROPUESTA]` describe un diseño a decidir o implementar. `[DECISIÓN PENDIENTE]` identifica una elección que requiere aprobación del propietario. Ninguna propuesta de este documento se presenta como implementada.
 - **Línea base observada:** `go.mod` declara `module scanneriptv`, `go 1.27.0`, `golang.org/x/net v0.65.0` y `golang.org/x/text v0.45.0` (indirecto). El árbol de trabajo contiene cambios locales preexistentes ajenos a este documento (`git status --short`). Durante esta tarea solo se creó `docs/arquitectura/EVOLUCION-ARQUITECTONICA.md`.
@@ -716,4 +716,11 @@ La secuencia propuesta es **Fase 0 → Fase 1 → Fase 2 → Fase 3 → Fase 4 �
 | **D-A9** | Coincidencia EPG y retención de programas | Prioridad `tvg-id` exacto; reglas de normalización de nombres; ventana temporal de retención | F3 |
 | **D-A10** | Alcance de la exportación inteligente por defecto | Mantener salida actual por defecto y capacidades opt-in / otra política; criterios de ranking y orden | F4 y compatibilidad E2E |
 
-**Nota final:** este documento es una propuesta de evolución; no autoriza por sí mismo la adición de dependencias, la modificación de contratos ni la implementación de las fases. La aprobación de las decisiones anteriores y de cada fase debe registrarse antes de escribir código nuevo, preservando la evidencia y las restricciones de seguridad descritas.
+**Nota final (estado actual):** las decisiones D-A1…D-A10 quedaron ratificadas en
+`docs/auditoria/2026-12-18-decisiones-arquitectonicas.md`: D-A3 = `modernc.org/sqlite` v1.46.2 puro Go;
+D-A4 = Opción B (URL completa solo en `channel_endpoints` 0600, D6 documentado); D-A5 = subcomandos
+`catalog`/`health`/`epg`/`export`; D-A6 = `catalog/scanneriptv.db`, modo DELETE, 30 días de retención;
+D-A7 = cinco estados de salud con umbral 3 y ventana 24 h, exportación solo con flag; D-A8 = identidad por
+`ChannelKey`/`Fingerprint` sin fusión automática; D-A9 = `tvg-id` exacto y fallback de nombre con
+confianza 0.8; D-A10 = salida por defecto equivalente y planificador opt-in. F1–F4 están implementados y
+verificados por la suite; F5 se documenta en README §20 y `docs/usuario/manual.md`.

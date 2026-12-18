@@ -977,3 +977,37 @@ diseño. `BenchmarkParseLargePlaylist` y `BenchmarkVerifyOutput` se conservan si
 - **Responsabilidad del usuario.** ScannerIPTV no certifica titularidad, licencias ni autorización legal de
   las listas públicas. La exportación se rige solo por D5/L5; el usuario verifica las leyes y condiciones de
   sus proveedores antes de usar o redistribuir el resultado.
+
+## 20. Producto ampliado — índice, salud, EPG y exportación
+
+Las decisiones D-A1…D-A10 están ratificadas en
+`docs/auditoria/2026-12-18-decisiones-arquitectonicas.md`. La ampliación es aditiva: `scan`, `xtream` y
+`discover` conservan su comportamiento y D5/L5 no cambian.
+
+| Subcomando | Función |
+|---|---|
+| `iptvscan catalog init` | Crea el índice SQLite (`catalog/scanneriptv.db`, 0600/0700, `user_version=1`). |
+| `iptvscan catalog import --dir <corrida>` | Proyecta journal/discovery JSONL de forma idempotente. |
+| `iptvscan catalog query (channels|observations|counts|integrity)` | Consultas de solo lectura; URLs redactadas. |
+| `iptvscan health run [--limit N]` | Lote acotado de revalidaciones L0–L5 sobre el catálogo; escribe `health_checks`. |
+| `iptvscan health query [--channel <id>]` | Historial de salud; nunca muestra URLs completas. |
+| `iptvscan epg import --file <guia.xmltv>` | Importa canales y programas XMLTV con topes y retention. |
+| `iptvscan epg match` | Asocia canales por `tvg-id` exacto o nombre normalizado con confianza. |
+| `iptvscan epg query [--channel <id>] [--from …] [--to …]` | Consulta programas por ventana temporal. |
+| `iptvscan export --from-catalog [--output …] [--include-warnings|--strict] [--use-health] [--epg-required] [--group …]` | Planificador opt-in: aplica D5, filtros explícitos, publicación atómica y manifiesto redactado. |
+
+Nuevas secciones de configuración (esquema cerrado, validadas por `config.Validate`):
+
+- `storage.path` (default `catalog/scanneriptv.db`), `storage.busy_timeout` (`5s`), `storage.retention_days` (`30`). Motor `modernc.org/sqlite`, puro Go, `CGO_ENABLED=0`, modo `DELETE` (sin WAL).
+- `health.failure_threshold` (`3`), `health.window` (`24h`), `health.limit` (`10`), `health.timeout` (`30s`). La salud tiene enum propio y nunca sobrescribe `contract.State`.
+- `epg.max_channels` (`10000`), `epg.max_programmes` (`100000`), `epg.max_field_bytes` (`512`), `epg.retention_days` (`7`), `epg.match_by_name` (`true`), `epg.match_confidence` (`0.8`).
+
+D6 se mantiene para journal, frontier, provenance y manifiestos: todos redactan por denegación. La única
+excepción ratificada (D-A4) es `channel_endpoints.url` en SQLite, con permisos 0600, equivalente al M3U de
+reproducción; la base es reconstruible desde los JSONL y no es fuente de verdad.
+
+Guía operativa completa: [`docs/usuario/manual.md`](docs/usuario/manual.md).
+
+Verificación: `CGO_ENABLED=0 go test ./... -count=1` cubre `internal/catalog`, `internal/health`,
+`internal/epg` y `internal/exportplan`; el paquete `catalog` usa SQLite real en `t.TempDir()`, `health`
+usa el validador real y `exportplan` verifica el M3U publicado con `m3u.Verify`.

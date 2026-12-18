@@ -20,7 +20,7 @@ S8. Publicación: commits descriptivos, push, merge seguro, tag y release; sin f
 - T3 — F2: `internal/health`, CLI `health`, configuración. S3. DONE: `HealthState` propio, `app.ValidateChannel` aditivo, lotes acotados, persistencia en `health_checks`, CLI `health run/query`, 3+ pruebas reales PASS, suite completa verde.
 - T4 — F3: extensión `internal/epg`, CLI `epg`. S4. DONE: `ParseDetailed` en flujo con límites y timestamps, persistencia en catálogo, coincidencia `tvg_id`/nombre normalizado con confianza, retención, CLI `epg import/match/query`, pruebas reales PASS.
 - T5 — F4: `internal/exportplan`, CLI `export`, manifiesto. S5. DONE: D5 sin cambios, filtros salud/EPG opt-in, manifiesto redactado, publicación atómica con `m3u.Verify`, rechazo de endpoints redactados, pruebas reales PASS.
-- T6 — F5: README, SPEC, AGENTS, docs y manual de usuario. S6. inline.
+- T6 — F5: README, SPEC, AGENTS, docs y manual de usuario. S6. DONE: README §20, `docs/usuario/manual.md`, SPEC §16/§31, AGENTS, doc 03 y arquitectura actualizados; sin capacidades anunciadas sin implementar.
 - T7 — Pruebas integrales y GGA; correcciones. S7. delegado directo + GGA.
 - T8 — Publicación, tag y release. S8. inline.
 

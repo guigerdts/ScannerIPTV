@@ -68,6 +68,19 @@ Reglas generales:
 | `validate.decode_min_packets` | int | `10` | `5–validate.decode_sample_packets` | error |
 | `validate.slow_start_threshold` | duración | `5s` | `> 0` y `< min(transport.read_timeout, retry.total_timeout)` | error |
 | `validate.measure_slack` | duración | `1s` | `> 0` | error |
+| `storage.path` | string | `"catalog/scanneriptv.db"` | no vacío; archivo 0600 y directorio 0700 | error |
+| `storage.busy_timeout` | duración | `5s` | `> 0` y `≤ 60s` | error |
+| `storage.retention_days` | int | `30` | `1–3650` | error |
+| `health.failure_threshold` | int | `3` | `1–100` | error |
+| `health.window` | duración | `24h` | `> 0` y `≤ 720h` | error |
+| `health.limit` | int | `10` | `1–10000` | error |
+| `health.timeout` | duración | `30s` | `> 0` y `≤ 10m` | error |
+| `epg.max_channels` | int | `10000` | `1–1000000` | error |
+| `epg.max_programmes` | int | `100000` | `1–10000000` | error |
+| `epg.max_field_bytes` | int | `512` | `16–4096` | error |
+| `epg.retention_days` | int | `7` | `1–365` | error |
+| `epg.match_by_name` | bool | `true` | — | error de tipo |
+| `epg.match_confidence` | float | `0.8` | `0 ≤ x ≤ 1` | error |
 | `export.include_warnings` | bool | `false` | `--strict` lo fuerza a `false` | error de tipo |
 | `export.output` | string | `"ListaIPTV.m3u"` | no vacío; ruta escribible | error |
 | `journal.dir` | string | `"runs"` | no vacío; ruta escribible | error |
@@ -108,6 +121,10 @@ como valor medido.
                  "min_tracks": 1, "decode_error_ratio": 0.05,
                  "decode_sample_packets": 200, "decode_min_packets": 10,
                  "slow_start_threshold": "5s", "measure_slack": "1s" },
+  "storage":  { "path": "catalog/scanneriptv.db", "busy_timeout": "5s", "retention_days": 30 },
+  "health":   { "failure_threshold": 3, "window": "24h", "limit": 10, "timeout": "30s" },
+  "epg":      { "max_channels": 10000, "max_programmes": 100000, "max_field_bytes": 512,
+                "retention_days": 7, "match_by_name": true, "match_confidence": 0.8 },
   "export":   { "include_warnings": false, "output": "ListaIPTV.m3u" },
   "journal":  { "dir": "runs", "keep_runs": 5, "state": false },
   "ffprobe":  { "path": "ffprobe" }
@@ -142,6 +159,16 @@ iptvscan xtream --host <host> --user <usuario>
                 [--output <archivo>] [--config <json>]
                 [--include-warnings | --strict] [--strict-sources]
 
+iptvscan catalog init [--config <json>]
+iptvscan catalog import --dir <corrida> [--config <json>]
+iptvscan catalog query (channels|observations|counts|integrity) [flags] [--config <json>]
+iptvscan health run [--limit N] [--config <json>]
+iptvscan health query [--channel <id>] [--limit N] [--config <json>]
+iptvscan epg import --file <guia.xmltv> [--config <json>]
+iptvscan epg match [--limit N] [--config <json>]
+iptvscan epg query [--channel <id>] [--from <RFC3339>] [--to <RFC3339>] [--limit N] [--config <json>]
+iptvscan export --from-catalog [--output <m3u>] [--include-warnings | --strict]
+                 [--use-health] [--epg-required] [--group <nombre>] [--limit N] [--config <json>]
 iptvscan version
 ```
 

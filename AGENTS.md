@@ -52,6 +52,9 @@ inside Termux with no cloud backend of our own.
 - Never reduce scope downward (basic URL checker) or sideways (GUI, channel admin panel, player).
 - No DRM, geoblock, auth, rate-limit, or access-control evasion. Only sources and credentials the user is
   authorized to use.
+- The SQLite catalog is a rebuildable projection, not evidence authority. D6 redaction remains mandatory in
+  journal, provenance, queries and manifests; the only ratified exception is `channel_endpoints.url` (0600)
+  approved as D-A4. Health and EPG never rewrite `contract.State` or D5; catalog export is opt-in.
 - Do not import, depend on, or modify any external IPTV player project. Output validation is governed by
   the project's own M3U output contract; an operator's optional check in an external player is never a
   requirement or acceptance criterion.
