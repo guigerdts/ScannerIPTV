@@ -74,7 +74,20 @@ func Run(ctx context.Context, cfg config.Config, cat *catalog.Catalog, candidate
 		if err != nil {
 			return nil, fmt.Errorf("health: read history for %s: %w", redactedID(cand.ChannelID), err)
 		}
-		state, reason := Derive(previous, verdict, timedOut, threshold)
+		window := cfg.Health.Window.Std()
+		if window <= 0 {
+			window = config.DefaultHealthWindow.Std()
+		}
+		cutoff := time.Now().UTC().Add(-window)
+		recent := make([]catalog.HealthCheckRecord, 0, len(previous))
+		for _, p := range previous {
+			at, perr := time.Parse(time.RFC3339Nano, p.CheckedAt)
+			if perr == nil && at.Before(cutoff) {
+				continue
+			}
+			recent = append(recent, p)
+		}
+		state, reason := Derive(recent, verdict, timedOut, threshold)
 		summary := summarize(verdict, reason)
 		checkedAt := time.Now().UTC()
 		id, err := cat.RecordHealthCheck(ctx, catalog.HealthCheckRecord{

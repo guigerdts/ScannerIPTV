@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"context"
+	"database/sql"
 	"os"
 	"path/filepath"
 	"strings"
@@ -62,11 +63,49 @@ func TestCatalogOpenMigrationPermissionsAndIntegrity(t *testing.T) {
 	}
 }
 
+func TestCatalogMigratesVersion1ToVersion2(t *testing.T) {
+	dir := t.TempDir()
+	cfg := testConfig(dir)
+	if err := os.MkdirAll(filepath.Dir(cfg.Storage.Path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", cfg.Storage.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(schemaV1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("PRAGMA user_version = 1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO schema_migrations(version,name,applied_at) VALUES(1,'catalog initial schema','2026-12-18T00:00:00.000000000Z')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	c := mustOpen(t, cfg)
+	if c.SchemaVersion() != 2 {
+		t.Fatalf("schema after migration=%d", c.SchemaVersion())
+	}
+	if err := c.Integrity(); err != nil {
+		t.Fatalf("integrity after migration: %v", err)
+	}
+	var n int
+	if err := c.db.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 2 {
+		t.Fatalf("migration rows=%d", n)
+	}
+}
+
 func TestCatalogRejectsUnknownSchemaAndCorruptFile(t *testing.T) {
 	dir := t.TempDir()
 	cfg := testConfig(dir)
 	c := mustOpen(t, cfg)
-	if _, err := c.db.Exec("PRAGMA user_version = 2"); err != nil {
+	if _, err := c.db.Exec("PRAGMA user_version = 99"); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.Close(); err != nil {

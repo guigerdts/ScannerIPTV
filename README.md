@@ -986,8 +986,10 @@ Las decisiones D-A1…D-A10 están ratificadas en
 
 | Subcomando | Función |
 |---|---|
-| `iptvscan catalog init` | Crea el índice SQLite (`catalog/scanneriptv.db`, 0600/0700, `user_version=1`). |
-| `iptvscan catalog import --dir <corrida>` | Proyecta journal/discovery JSONL de forma idempotente. |
+| `iptvscan catalog init` | Crea el índice SQLite (`catalog/scanneriptv.db`, 0600/0700, `user_version=2`). |
+| `iptvscan catalog import --dir <corrida>` | Proyecta journal/discovery JSONL de forma idempotente (URLs redactadas). |
+| `iptvscan catalog project --input <ruta|URL>` | Proyecta una fuente en vivo con el validador real y guarda la URL completa en `channel_endpoints` (requerido para `health` y `export`). |
+| `iptvscan catalog prune` | Aplica la retención configurada a observaciones y health checks. |
 | `iptvscan catalog query (channels|observations|counts|integrity)` | Consultas de solo lectura; URLs redactadas. |
 | `iptvscan health run [--limit N]` | Lote acotado de revalidaciones L0–L5 sobre el catálogo; escribe `health_checks`. |
 | `iptvscan health query [--channel <id>]` | Historial de salud; nunca muestra URLs completas. |
@@ -1005,6 +1007,11 @@ Nuevas secciones de configuración (esquema cerrado, validadas por `config.Valid
 D6 se mantiene para journal, frontier, provenance y manifiestos: todos redactan por denegación. La única
 excepción ratificada (D-A4) es `channel_endpoints.url` en SQLite, con permisos 0600, equivalente al M3U de
 reproducción; la base es reconstruible desde los JSONL y no es fuente de verdad.
+
+`catalog project` es obligatorio antes de `health run` o `export --from-catalog` cuando el catálogo se
+construyó con `catalog import`: los JSONL están redactados por D6. La proyección en vivo conserva
+atributos `#EXTINF` y directivas de metadatos/comentario; las directivas de transporte (`#EXTVLCOPT`,
+`#EXTHTTP`) no se persisten para no almacenar credenciales. Para canales que las requieran use `scan`.
 
 Guía operativa completa: [`docs/usuario/manual.md`](docs/usuario/manual.md).
 

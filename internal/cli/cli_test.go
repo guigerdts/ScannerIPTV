@@ -47,6 +47,16 @@ func TestUsageErrors(t *testing.T) {
 	}
 }
 
+func TestExportConflictingFlagsRejected(t *testing.T) {
+	code, out := runCLI(t, "", "export", "--from-catalog", "--include-warnings", "--strict")
+	if code != ExitUsage {
+		t.Fatalf("exit=%d, expected %d: %s", code, ExitUsage, out)
+	}
+	if !strings.Contains(out, "excluyentes") {
+		t.Fatalf("output=%q", out)
+	}
+}
+
 func TestEmptyStdinPasswordRejected(t *testing.T) {
 	code, out := runCLI(t, "\n", "xtream", "--host", "h.test", "--user", "u", "--password-stdin")
 	if code != ExitUsage {

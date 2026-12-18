@@ -12,22 +12,25 @@ import (
 // ExportCandidate is the in-process input for the export planner. URL is the
 // full playback URL from channel_endpoints; it is never written to the manifest.
 type ExportCandidate struct {
-	ChannelID   string
-	URL         string
-	RedactedURL string
-	Name        string
-	TvgID       string
-	GroupTitle  string
-	Logo        string
-	State       string
-	MaxLevel    string
+	ChannelID      string
+	URL            string
+	RedactedURL    string
+	Name           string
+	TvgID          string
+	GroupTitle     string
+	Logo           string
+	State          string
+	MaxLevel       string
+	AttrsJSON      string
+	DirectivesJSON string
 }
 
 // ExportCandidates returns channels with a playback endpoint, newest first.
 func (c *Catalog) ExportCandidates(limit int) ([]ExportCandidate, error) {
 	rows, err := c.db.QueryContext(context.Background(), `
 		SELECT ch.channel_id, e.url, ch.redacted_url, ch.name, ch.tvg_id,
-		       ch.group_title, ch.logo, ch.state, ch.max_level
+		       ch.group_title, ch.logo, ch.state, ch.max_level,
+		       e.attrs_json, e.directives_json
 		FROM channels ch
 		JOIN channel_endpoints e ON e.channel_id = ch.channel_id
 		ORDER BY ch.last_seen DESC, ch.channel_id ASC
@@ -40,7 +43,8 @@ func (c *Catalog) ExportCandidates(limit int) ([]ExportCandidate, error) {
 	for rows.Next() {
 		var e ExportCandidate
 		if err := rows.Scan(&e.ChannelID, &e.URL, &e.RedactedURL, &e.Name,
-			&e.TvgID, &e.GroupTitle, &e.Logo, &e.State, &e.MaxLevel); err != nil {
+			&e.TvgID, &e.GroupTitle, &e.Logo, &e.State, &e.MaxLevel,
+			&e.AttrsJSON, &e.DirectivesJSON); err != nil {
 			return nil, err
 		}
 		out = append(out, e)
@@ -68,8 +72,8 @@ type ExportManifestRecord struct {
 	Entries    []ManifestEntry `json:"entries"`
 }
 
-// RecordExportManifest persists a redacted export manifest. Full URLs are
-// rejected explicitly so D6 cannot be bypassed by the planning layer.
+// RecordExportManifest persists the manifest supplied by the planner. The
+// caller must redact entries; this method does not parse URLs.
 func (c *Catalog) RecordExportManifest(ctx context.Context, m ExportManifestRecord) (string, error) {
 	if c.readOnly {
 		return "", fmt.Errorf("catalog: manifest recording not allowed on read-only catalog")

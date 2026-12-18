@@ -54,5 +54,7 @@ Guía completa: `docs/usuario/manual.md`.
 - CA-04 permanece `PARTIAL JUSTIFICADO`: no se obtuvo un fixture real con flag `D` ni confirmación
   independiente del límite exacto de 1 ms; A20 fue aceptado por el owner como excepción documentada.
 - `-race` local no disponible en `android/arm64`; CI Linux es la evidencia externa.
-- La exportación desde catálogo no puede usar endpoints importados solo desde JSONL redactado: requiere
-  proyección en vivo que guarde la URL completa bajo D-A4.
+- La exportación y el health check desde catálogo no pueden usar endpoints importados solo desde JSONL
+  redactado: requieren `catalog project --input` para guardar la URL completa bajo D-A4.
+- La proyección en catálogo conserva atributos `#EXTINF` y directivas de metadatos/comentario; las
+  directivas de transporte con posibles credenciales no se persisten (D6). Para esos canales use `scan`.

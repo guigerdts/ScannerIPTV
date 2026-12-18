@@ -223,6 +223,16 @@ CREATE TABLE IF NOT EXISTS export_manifests (
 );
 `
 
+// schemaV2 adds bounded metadata to endpoints so a live projection can
+// reproduce #EXTINF attributes and safe directives in catalog exports.
+// Transport directives (which may carry credentials) are deliberately not
+// persisted; see D-A4/D6.
+const schemaV2 = `
+ALTER TABLE channel_endpoints ADD COLUMN headers_json TEXT NOT NULL DEFAULT '{}';
+ALTER TABLE channel_endpoints ADD COLUMN directives_json TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE channel_endpoints ADD COLUMN attrs_json TEXT NOT NULL DEFAULT '[]';
+`
+
 // requiredTables is checked on open for an existing SchemaVersion 1 database:
 // a version marker without its tables means corruption, never an empty catalog.
 var requiredTables = []string{

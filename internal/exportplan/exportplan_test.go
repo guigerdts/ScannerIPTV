@@ -140,6 +140,47 @@ func TestBuildHealthAndEPGFilters(t *testing.T) {
 	}
 }
 
+func TestBuildPreservesMetadataAttributesAndSafeDirectives(t *testing.T) {
+	cat, cfg := testCatalog(t)
+	ch := contract.Channel{
+		URL:   "http://example.test/a.ts?token=x",
+		Name:  "Canal",
+		Attrs: []contract.Attribute{{Key: "tvg-id", Value: "ch1"}, {Key: "group-title", Value: "Noticias"}},
+		Directives: []contract.Directive{
+			{Tag: "#EXTGRP", Value: "Noticias", Class: contract.DirectiveMetadata},
+			{Tag: "#EXTVLCOPT", Value: "http-user=secret", Class: contract.DirectiveTransport},
+		},
+	}
+	if _, err := cat.ProjectChannel(context.Background(), catalog.ChannelProjection{
+		Channel: ch, State: contract.StateFunctional, MaxLevel: contract.LevelAdvance,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	p, err := Build(context.Background(), cfg, cat, Options{})
+	if err != nil || p.Included != 1 {
+		t.Fatalf("plan=%+v err=%v", p, err)
+	}
+	got := p.Channels[0]
+	if !strings.Contains(got.RawEXTINF, `tvg-id="ch1"`) || strings.Contains(got.RawEXTINF, `\"`) {
+		t.Fatalf("EXTINF=%q", got.RawEXTINF)
+	}
+	if len(got.Directives) != 1 || got.Directives[0].Tag != "#EXTGRP" {
+		t.Fatalf("directives=%+v", got.Directives)
+	}
+	if strings.Contains(string(mustReadAll(t, cfg.Storage.Path)), "http-user=secret") {
+		t.Fatal("transport directive leaked into catalog")
+	}
+}
+
+func mustReadAll(t *testing.T, path string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
 func TestPublishAtomicAndRedactedManifest(t *testing.T) {
 	cat, cfg := testCatalog(t)
 	rawURL := "http://example.test/live.ts?token=supersecret"

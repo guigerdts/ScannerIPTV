@@ -52,6 +52,8 @@ estado se exporta. XMLTV se pasa con `--epg guia.xmltv` y sigue siendo un archiv
 ```bash
 iptvscan catalog init --config config.json
 iptvscan catalog import --dir runs/<run-id> --config config.json
+iptvscan catalog project --input lista.m3u --config config.json
+iptvscan catalog prune --config config.json
 iptvscan catalog query counts --config config.json
 iptvscan catalog query channels --state functional --limit 20 --config config.json
 iptvscan catalog query observations --channel <id> --config config.json
@@ -96,8 +98,11 @@ iptvscan export --from-catalog --use-health --epg-required --group "Noticias" --
 Sin filtros opcionales aplica exactamente D5. `--use-health` exige salud `healthy` y `--epg-required`
 exige al menos un programa; ambos son opt-in. La salida se escribe con publicación atómica (temporal →
 verificación independiente → `rename`) y se genera un manifiesto redactado con el motivo de cada decisión.
-Un canal importado solo desde JSONL redactado no puede exportarse: necesita una proyección en vivo que
-guarde la URL completa en `channel_endpoints` (política D-A4).
+Un canal importado solo desde JSONL redactado no puede exportarse ni health-checkarse: ejecute primero
+`catalog project --input <ruta|URL>` para guardar la URL completa en `channel_endpoints` (política D-A4).
+La proyección conserva atributos `#EXTINF` y directivas de metadatos/comentario; las directivas de
+transporte (`#EXTVLCOPT`, `#EXTHTTP`) no se persisten para no almacenar credenciales (D6). Para canales que
+requieran esas directivas, use la ruta clásica `scan`.
 
 ## 8. Códigos de salida
 

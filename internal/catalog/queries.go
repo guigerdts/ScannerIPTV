@@ -222,6 +222,12 @@ func (c *Catalog) HealthCandidates(limit int) ([]HealthCandidate, error) {
 		if err := rows.Scan(&h.ChannelID, &h.URL, &h.RedactedURL, &h.Name, &h.TvgID, &h.State); err != nil {
 			return nil, fmt.Errorf("catalog: scan health candidate: %w", err)
 		}
+		// Redacted endpoints from D6 artifacts are not playback URLs. Sending
+		// them to the validator would test a fake target and could mark a
+		// working channel unreachable.
+		if strings.Contains(h.URL, "***") || strings.TrimSpace(h.URL) == "" {
+			continue
+		}
 		out = append(out, h)
 	}
 	if err := rows.Err(); err != nil {

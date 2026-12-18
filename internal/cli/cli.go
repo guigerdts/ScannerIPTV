@@ -271,7 +271,11 @@ func usage(w io.Writer) {
                     [--include-warnings | --strict]
   iptvscan catalog init [--config <json>]
   iptvscan catalog import --dir <run-dir> [--config <json>]
+  iptvscan catalog project --input <ruta|URL> [--config <json>]
+  iptvscan catalog prune [--config <json>]
   iptvscan catalog query (channels|observations|counts|integrity) [flags] [--config <json>]
+  iptvscan catalog project --input <ruta|URL> [--config <json>]
+  iptvscan catalog prune [--config <json>]
   iptvscan health run [--limit N] [--config <json>]
   iptvscan health query [--channel <id>] [--limit N] [--config <json>]
   iptvscan epg import --file <guia.xmltv> [--config <json>]
@@ -300,6 +304,10 @@ func runCatalog(args []string, _ io.Reader, stdout, stderr io.Writer) int {
 		return runCatalogInit(args[1:], stdout, stderr)
 	case "import":
 		return runCatalogImport(args[1:], stdout, stderr)
+	case "project":
+		return runCatalogProject(args[1:], stdout, stderr)
+	case "prune":
+		return runCatalogPrune(args[1:], stdout, stderr)
 	case "query":
 		return runCatalogQuery(args[1:], stdout, stderr)
 	case "integrity":

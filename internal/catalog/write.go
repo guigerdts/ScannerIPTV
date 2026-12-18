@@ -125,6 +125,8 @@ func (c *Catalog) ProjectChannel(ctx context.Context, p ChannelProjection) (stri
 	if tvgMeta.Name == "" {
 		tvgMeta.Name = p.Channel.Name
 	}
+	attrsJSON, _ := json.Marshal(p.Channel.Attrs)
+	directivesJSON, _ := json.Marshal(safeDirectives(p.Channel.Directives))
 	endpoint := endpointUpsert{
 		ChannelID:      channelID,
 		URL:            rawURL, // full URL is allowed only in channel_endpoints.url (D-A4)
@@ -134,6 +136,8 @@ func (c *Catalog) ProjectChannel(ctx context.Context, p ChannelProjection) (stri
 		Format:         sanitizeText(p.Format),
 		SourceID:       sourceDigest(p.Channel.Source),
 		ProvenanceID:   sanitizeText(p.ProvenanceID),
+		AttrsJSON:      string(attrsJSON),
+		DirectivesJSON: string(directivesJSON),
 	}
 
 	tx, err := c.db.BeginTx(ctx, nil)
@@ -152,6 +156,19 @@ func (c *Catalog) ProjectChannel(ctx context.Context, p ChannelProjection) (stri
 		return "", fmt.Errorf("catalog: commit channel projection: %w", err)
 	}
 	return channelID, nil
+}
+
+// safeDirectives keeps only metadata/comment directives. Transport and
+// unsupported directives can contain credentials or licence keys and are never
+// persisted in the catalog (D6).
+func safeDirectives(in []contract.Directive) []contract.Directive {
+	out := make([]contract.Directive, 0, len(in))
+	for _, d := range in {
+		if d.Class == contract.DirectiveMetadata || d.Class == contract.DirectiveComment {
+			out = append(out, d)
+		}
+	}
+	return out
 }
 
 func channelAttr(ch contract.Channel, key string) string {
@@ -211,6 +228,10 @@ type endpointUpsert struct {
 	Format         string
 	SourceID       string
 	ProvenanceID   string
+	// Metadata used by catalog exports. Transport directives are deliberately
+	// excluded because they may carry credentials (D6).
+	AttrsJSON      string
+	DirectivesJSON string
 }
 
 func upsertChannelTx(ctx context.Context, tx *sql.Tx, u channelUpsert, nowStr string) error {
@@ -375,21 +396,29 @@ func upsertEndpointTx(ctx context.Context, tx *sql.Tx, u endpointUpsert, nowStr 
 	u.Format = sanitizeText(u.Format)
 	u.SourceID = sanitizeText(u.SourceID)
 	u.ProvenanceID = sanitizeText(u.ProvenanceID)
+	if strings.TrimSpace(u.AttrsJSON) == "" {
+		u.AttrsJSON = `[]`
+	}
+	if strings.TrimSpace(u.DirectivesJSON) == "" {
+		u.DirectivesJSON = `[]`
+	}
 	endpointID := contract.Fingerprint(u.ChannelID + "|" + u.URLFingerprint + "|" + u.HeadersHash)
 	_, err := tx.ExecContext(ctx, `
 		INSERT INTO channel_endpoints(endpoint_id, channel_id, url, url_fingerprint,
 			redacted_url, headers_hash, format, source_id, provenance_id,
-			created_at, updated_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?)
+			attrs_json, directives_json, created_at, updated_at)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(channel_id, url_fingerprint, headers_hash) DO UPDATE SET
 			url=excluded.url,
 			redacted_url=excluded.redacted_url,
 			format=CASE WHEN excluded.format<>'' THEN excluded.format ELSE channel_endpoints.format END,
 			source_id=CASE WHEN excluded.source_id<>'' THEN excluded.source_id ELSE channel_endpoints.source_id END,
 			provenance_id=CASE WHEN excluded.provenance_id<>'' THEN excluded.provenance_id ELSE channel_endpoints.provenance_id END,
+			attrs_json=CASE WHEN excluded.attrs_json<>'[]' THEN excluded.attrs_json ELSE channel_endpoints.attrs_json END,
+			directives_json=CASE WHEN excluded.directives_json<>'[]' THEN excluded.directives_json ELSE channel_endpoints.directives_json END,
 			updated_at=excluded.updated_at`,
 		endpointID, u.ChannelID, u.URL, u.URLFingerprint, u.RedactedURL, u.HeadersHash,
-		u.Format, u.SourceID, u.ProvenanceID, nowStr, nowStr)
+		u.Format, u.SourceID, u.ProvenanceID, u.AttrsJSON, u.DirectivesJSON, nowStr, nowStr)
 	if err != nil {
 		return fmt.Errorf("catalog: upsert channel endpoint: %w", err)
 	}

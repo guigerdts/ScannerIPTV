@@ -31,6 +31,11 @@ func runExport(args []string, _ io.Reader, stdout, stderr io.Writer) int {
 	if err := fs.Parse(args); err != nil {
 		return ExitUsage
 	}
+	if *include && *strict {
+		fmt.Fprintln(stderr, "error: --include-warnings y --strict son excluyentes")
+		exportUsage(stderr)
+		return ExitUsage
+	}
 	if !*fromCatalog || fs.NArg() > 0 {
 		fmt.Fprintln(stderr, "error: export requiere --from-catalog y no acepta posicionales")
 		exportUsage(stderr)
@@ -61,14 +66,18 @@ func runExport(args []string, _ io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "error: exportar desde catálogo: %v\n", err)
 		return ExitNoArtifact
 	}
+	if plan.ManifestError != "" {
+		fmt.Fprintf(stderr, "advertencia: M3U publicado; manifiesto no registrado: %s\n", plan.ManifestError)
+	}
 	out := struct {
-		Output     string `json:"output"`
-		Included   int    `json:"included"`
-		Excluded   int    `json:"excluded"`
-		ManifestID string `json:"manifest_id"`
-		Policy     string `json:"policy"`
+		Output        string `json:"output"`
+		Included      int    `json:"included"`
+		Excluded      int    `json:"excluded"`
+		ManifestID    string `json:"manifest_id"`
+		Policy        string `json:"policy"`
+		ManifestError string `json:"manifest_error,omitempty"`
 	}{Output: cfg.Export.Output, Included: plan.Included, Excluded: plan.Excluded,
-		ManifestID: manifestID, Policy: plan.Policy}
+		ManifestID: manifestID, Policy: plan.Policy, ManifestError: plan.ManifestError}
 	if err := writeJSON(stdout, out); err != nil {
 		fmt.Fprintf(stderr, "error: %v\n", err)
 		return ExitNoArtifact

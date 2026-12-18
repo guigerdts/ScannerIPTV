@@ -13,7 +13,7 @@ import (
 )
 
 // SchemaVersion is the only SQLite schema version understood by this build.
-const SchemaVersion = 1
+const SchemaVersion = 2
 
 // timeFormat is a fixed-width UTC timestamp so SQLite text ordering matches
 // chronological ordering for range predicates on observed_at.

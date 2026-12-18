@@ -178,7 +178,7 @@ func (c *Catalog) initialize(ctx context.Context) error {
 		if tables > 0 {
 			return fmt.Errorf("catalog: unknown schema (user_version=0 but %d tables exist)", tables)
 		}
-		if err := c.migrate(ctx); err != nil {
+		if err := c.migrate(ctx, 0); err != nil {
 			return err
 		}
 		if err := c.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
@@ -186,6 +186,10 @@ func (c *Catalog) initialize(ctx context.Context) error {
 		}
 		if version != SchemaVersion {
 			return fmt.Errorf("catalog: migration produced user_version=%d, expected %d", version, SchemaVersion)
+		}
+	case version == 1:
+		if err := c.migrate(ctx, 1); err != nil {
+			return err
 		}
 	case version == SchemaVersion:
 		if err := c.verifySchema(ctx); err != nil {
@@ -207,20 +211,33 @@ func (c *Catalog) userTableCount(ctx context.Context) (int, error) {
 	return n, nil
 }
 
-func (c *Catalog) migrate(ctx context.Context) error {
+func (c *Catalog) migrate(ctx context.Context, from int) error {
 	tx, err := c.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("catalog: begin migration: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, schemaV1); err != nil {
-		return fmt.Errorf("catalog: apply schema v%d: %w", SchemaVersion, err)
-	}
 	now := formatTime(c.now())
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO schema_migrations(version, name, applied_at) VALUES(?, ?, ?)`,
-		SchemaVersion, "catalog initial schema", now); err != nil {
-		return fmt.Errorf("catalog: record migration: %w", err)
+	if from == 0 {
+		if _, err := tx.ExecContext(ctx, schemaV1); err != nil {
+			return fmt.Errorf("catalog: apply schema v1: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO schema_migrations(version, name, applied_at) VALUES(1, ?, ?)`,
+			"catalog initial schema", now); err != nil {
+			return fmt.Errorf("catalog: record v1 migration: %w", err)
+		}
+		from = 1
+	}
+	if from == 1 {
+		if _, err := tx.ExecContext(ctx, schemaV2); err != nil {
+			return fmt.Errorf("catalog: apply schema v2: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO schema_migrations(version, name, applied_at) VALUES(2, ?, ?)`,
+			"endpoint metadata projection", now); err != nil {
+			return fmt.Errorf("catalog: record v2 migration: %w", err)
+		}
 	}
 	if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", SchemaVersion)); err != nil {
 		return fmt.Errorf("catalog: set user_version: %w", err)

@@ -34,12 +34,13 @@ type Options struct {
 
 // Plan is the explainable result of one export planning pass.
 type Plan struct {
-	Channels []contract.Channel      `json:"-"`
-	Entries  []catalog.ManifestEntry `json:"entries"`
-	Included int                     `json:"included"`
-	Excluded int                     `json:"excluded"`
-	Policy   string                  `json:"policy"`
-	Filters  json.RawMessage         `json:"filters"`
+	Channels      []contract.Channel      `json:"-"`
+	Entries       []catalog.ManifestEntry `json:"entries"`
+	Included      int                     `json:"included"`
+	Excluded      int                     `json:"excluded"`
+	Policy        string                  `json:"policy"`
+	Filters       json.RawMessage         `json:"filters"`
+	ManifestError string                  `json:"manifest_error,omitempty"`
 }
 
 // Build plans an export from the catalog without writing any file.
@@ -112,22 +113,23 @@ func Build(ctx context.Context, cfg config.Config, cat *catalog.Catalog, opt Opt
 				continue
 			}
 		}
+		var attrs []contract.Attribute
+		if strings.TrimSpace(cand.AttrsJSON) != "" {
+			_ = json.Unmarshal([]byte(cand.AttrsJSON), &attrs)
+		}
+		var directives []contract.Directive
+		if strings.TrimSpace(cand.DirectivesJSON) != "" {
+			_ = json.Unmarshal([]byte(cand.DirectivesJSON), &directives)
+		}
 		ch := contract.Channel{
-			Seq:    i,
-			Name:   cand.Name,
-			URL:    cand.URL,
-			RawURL: cand.URL,
-			RawEXTINF: fmt.Sprintf("#EXTINF:-1 tvg-id=%q tvg-name=%q tvg-logo=%q group-title=%q,%s",
-				cand.TvgID, cand.Name, cand.Logo, cand.GroupTitle, cand.Name),
+			Seq:        i,
+			Name:       cand.Name,
+			URL:        cand.URL,
+			RawURL:     cand.URL,
+			Attrs:      attrs,
+			Directives: directives,
 		}
-		for key, value := range map[string]string{
-			"tvg-id": cand.TvgID, "tvg-name": cand.Name,
-			"tvg-logo": cand.Logo, "group-title": cand.GroupTitle,
-		} {
-			if value != "" {
-				ch.Attrs = append(ch.Attrs, contract.Attribute{Key: key, Value: value})
-			}
-		}
+		ch.RawEXTINF = synthesizeEXTINF(ch)
 		p.Channels = append(p.Channels, ch)
 		entry.Included = true
 		entry.Reason = "d5_allowed"
@@ -140,6 +142,24 @@ func Build(ctx context.Context, cfg config.Config, cat *catalog.Catalog, opt Opt
 type healthState string
 
 const healthHealthy healthState = "healthy"
+
+func synthesizeEXTINF(ch contract.Channel) string {
+	var b strings.Builder
+	b.WriteString("#EXTINF:-1")
+	for _, a := range ch.Attrs {
+		if strings.TrimSpace(a.Key) == "" || strings.TrimSpace(a.Value) == "" {
+			continue
+		}
+		b.WriteByte(' ')
+		b.WriteString(a.Key)
+		b.WriteString(`="`)
+		b.WriteString(strings.ReplaceAll(a.Value, `"`, `\"`))
+		b.WriteByte('"')
+	}
+	b.WriteByte(',')
+	b.WriteString(ch.Name)
+	return b.String()
+}
 
 // Publish atomically writes the planned M3U and records its redacted manifest.
 func Publish(ctx context.Context, cfg config.Config, cat *catalog.Catalog, opt Options, output string) (*Plan, string, error) {
@@ -177,7 +197,10 @@ func Publish(ctx context.Context, cfg config.Config, cat *catalog.Catalog, opt O
 	}
 	id, err := cat.RecordExportManifest(ctx, manifest)
 	if err != nil {
-		return plan, "", err
+		// The atomic rename already committed the M3U. A manifest failure must
+		// not report publication as failed; it is a bounded residual risk.
+		plan.ManifestError = err.Error()
+		return plan, "", nil
 	}
 	if _, err := os.Stat(output); err != nil {
 		return plan, id, err
