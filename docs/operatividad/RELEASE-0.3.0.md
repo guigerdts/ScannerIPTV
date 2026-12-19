@@ -58,3 +58,9 @@ Guía completa: `docs/usuario/manual.md`.
   redactado: requieren `catalog project --input` para guardar la URL completa bajo D-A4.
 - La proyección en catálogo conserva atributos `#EXTINF` y directivas de metadatos/comentario; las
   directivas de transporte con posibles credenciales no se persisten (D6). Para esos canales use `scan`.
+
+## Trazabilidad posterior al release
+
+El 2026-12-19 se formalizó el cierre de A-D2…A-D5 (ACCEPTED_AND_IMPLEMENTED / ACCEPTED_WITH_DOCUMENTED_
+LIMITATION según cada caso) y se obtuvo aprobación de GGA nativo sobre la documentación de trazabilidad.
+Detalle: `docs/auditoria/2026-12-19-cierre-trazabilidad-final-v0.3.0.md`. El tag `v0.3.0` no se modifica.
