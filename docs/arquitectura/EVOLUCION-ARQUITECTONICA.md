@@ -724,3 +724,15 @@ D-A7 = cinco estados de salud con umbral 3 y ventana 24 h, exportación solo con
 `ChannelKey`/`Fingerprint` sin fusión automática; D-A9 = `tvg-id` exacto y fallback de nombre con
 confianza 0.8; D-A10 = salida por defecto equivalente y planificador opt-in. F1–F4 están implementados y
 verificados por la suite; F5 se documenta en README §20 y `docs/usuario/manual.md`.
+
+## 21. Trazabilidad formal de A-D2…A-D5 (v0.3.0)
+
+| Criterio | Formulación original | Solución implementada | Evidencia | Clasificación |
+|---|---|---|---|---|
+| A-D2 | Expansión recursiva acotada, sin crawl ilimitado | BFS con `max_depth`, `max_candidates`, presupuesto de documentos y `discardByLimit` con motivos tipados | `internal/discovery/run.go`, `TestRunMaxDepthRecordsOmittedReferences`, `TestRunMaxCandidatesRecordsRemainingCandidates`, `TestRunRepositoryExpansionTruncationReported` | `ACCEPTED_AND_IMPLEMENTED` |
+| A-D3 | Distinción de H1–H9 sin colapsarlos | `SPEC.md` §3.1 define los nueve hechos; `state_machine.go` proyecta G/C en estados de proceso y la procedencia conserva el linaje | `TestProjectBExhaustive`, `TestMachinesA_C_D_F`, `TestCrawlTransitions`, `docs/fase-1-bis/01-dominio.md` §8 | `ACCEPTED_WITH_DOCUMENTED_LIMITATION` (hechos derivados, no enum literal) |
+| A-D4 | Respeto de política de acceso y no evasión | Parser RFC 9309 de `robots.txt`, `Crawl-delay`, backoff y cuotas sin credenciales ni evasión | `internal/discovery/robots.go`, `TestRobotsDisallowed`, `TestRobotsLongestMatchAllowWins`, corrida real 2026-12-15 | `ACCEPTED_WITH_DOCUMENTED_LIMITATION` (ToS no interpretado automáticamente) |
+| A-D5 | Procedencia y descartes redactados y trazables | `provenance.go` + `ingest.go` + `discardByLimit`; D6 por denegación; sin borrado de linaje | `TestProvenanceRedactsPersistedURL`, `TestProvenanceRedactionNoSecrets`, `TestIngestRequiresLineage`, `TestRunProvenanceWithoutRightsIsTraceable` | `ACCEPTED_AND_IMPLEMENTED` |
+
+Referencias cruzadas: `SPEC.md` §22.2, `README.md` §15.1, `docs/auditoria/2026-12-19-cierre-trazabilidad-final-v0.3.0.md`.
+CA-04 permanece `PARTIAL JUSTIFICADO` y A20 `ACCEPTED_WITH_DOCUMENTED_LIMITATION`; ninguno se reabre aquí.

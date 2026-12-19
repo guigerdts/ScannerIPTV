@@ -423,10 +423,24 @@ documentadas; independencia; sin capacidades sin evidencia.
       directorios y mecanismos de búsqueda permitidos. La prueba registra: proveedor utilizado, consulta,
       fecha, referencia pública encontrada, URL extraída, evidencia de que el hallazgo procede del mecanismo
       real, resultado de detección IPTV y —cuando proceda— resultado de extracción.
-- [ ] **A-D2.** Expande referencias recursivamente dentro de límites y **no** entra en crawl ilimitado.
-- [ ] **A-D3.** Distingue y registra H1–H9 sin colapsarlos.
-- [ ] **A-D4.** Respeta la política de acceso; no evade controles.
-- [ ] **A-D5.** Conserva procedencia y descartes de forma redactada y trazable.
+- [x] **A-D2.** Expande referencias recursivamente dentro de límites y **no** entra en crawl ilimitado.
+  Evidencia: `internal/discovery/run.go` (`discardByLimit`, cotas `max_depth`/`max_candidates`/documentos) y
+  `TestRunMaxDepthRecordsOmittedReferences`, `TestRunMaxCandidatesRecordsRemainingCandidates`,
+  `TestRunRepositoryExpansionTruncationReported`, `TestRunTruncationDetailIsBoundedWithSummary`. Clasificación:
+  `ACCEPTED_AND_IMPLEMENTED` (`docs/auditoria/2026-12-19-cierre-trazabilidad-final-v0.3.0.md`).
+- [x] **A-D3.** Distingue y registra H1–H9 sin colapsarlos. Evidencia: definición contractual en §3.1,
+  proyección pura `ProjectB`/máquinas A,C,D,F,G en `internal/discovery/state_machine.go` y pruebas
+  `TestProjectBExhaustive`, `TestMachinesA_C_D_F`, `TestCrawlTransitions`. Los H son hechos contractuales
+  derivados de frontier/procedencia/veredicto, no un enum literal. Clasificación:
+  `ACCEPTED_WITH_DOCUMENTED_LIMITATION`.
+- [x] **A-D4.** Respeta la política de acceso; no evade controles. Evidencia: `internal/discovery/robots.go`
+  (RFC 9309, Allow/Disallow/Crawl-delay), `TestRobotsDisallowed`, `TestRobotsLongestMatchAllowWins`, límites
+  de backoff/cuota y corrida real 2026-12-15. ToS no se interpreta automáticamente: corresponde al operador.
+  Clasificación: `ACCEPTED_WITH_DOCUMENTED_LIMITATION`.
+- [x] **A-D5.** Conserva procedencia y descartes de forma redactada y trazable. Evidencia:
+  `internal/discovery/provenance.go`, `ingest.go`, `discardByLimit` y pruebas
+  `TestProvenanceRedactsPersistedURL`, `TestProvenanceRedactionNoSecrets`, `TestIngestRequiresLineage`,
+  `TestRunProvenanceWithoutRightsIsTraceable`. Clasificación: `ACCEPTED_AND_IMPLEMENTED`.
 - [x] **A-D6.** Un canal descubierto solo se exporta si alcanza L5 bajo D5 — **OBSERVADO** en la corrida
       real 2026-12-15 (solo `functional` exportado; `unstable` no se exporta; alcance observado, no garantía
       universal de disponibilidad).
