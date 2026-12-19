@@ -792,10 +792,19 @@ Ninguno se marca sin evidencia reproducible. La evidencia citada es la suite loc
 - [x] **A-D1 Descubrimiento real — CUMPLIDO (informe 2026-12-15).** 24 consultas reales con 2 proveedores
   (`github`, `gitlab`), sin `--input` ni mock. Evidencia:
   `docs/operatividad/2026-12-15-informe-operatividad-descubrimiento.md`.
-- [ ] A-D2 Expande referencias hasta el límite y se detiene con motivo registrado
-- [ ] A-D3 Distingue y registra H1–H9 sin colapsarlos
-- [ ] A-D4 Respeta `robots.txt`/ToS y no evade controles
-- [ ] A-D5 Conserva procedencia y descartes redactados
+- [x] A-D2 Expande referencias hasta el límite y se detiene con motivo registrado — `discardByLimit` y
+  pruebas de cotas en `internal/discovery` (`TestRunMaxDepthRecordsOmittedReferences`,
+  `TestRunMaxCandidatesRecordsRemainingCandidates`, `TestRunTruncationDetailIsBoundedWithSummary`). Cierre
+  `ACCEPTED_AND_IMPLEMENTED`.
+- [x] A-D3 Distingue y registra H1–H9 sin colapsarlos — `SPEC.md` §3.1 y máquinas/estados en
+  `internal/discovery/state_machine.go` (`TestProjectBExhaustive`, `TestMachinesA_C_D_F`). Los H son hechos
+  contractuales derivados, no un enum literal. Cierre `ACCEPTED_WITH_DOCUMENTED_LIMITATION`.
+- [x] A-D4 Respeta `robots.txt`/ToS y no evade controles — `internal/discovery/robots.go` y pruebas
+  `TestRobotsDisallowed`/`TestRobotsLongestMatchAllowWins`; sin evasión de cuotas. ToS queda a criterio del
+  operador. Cierre `ACCEPTED_WITH_DOCUMENTED_LIMITATION`.
+- [x] A-D5 Conserva procedencia y descartes redactados — `internal/discovery/provenance.go`, `ingest.go` y
+  pruebas `TestProvenanceRedactsPersistedURL`, `TestProvenanceRedactionNoSecrets`,
+  `TestRunProvenanceWithoutRightsIsTraceable`. Cierre `ACCEPTED_AND_IMPLEMENTED`.
 - [x] A-D6 Solo exporta canales descubiertos con L5 bajo D5 — OBSERVADO en corrida real (solo `functional` exportado)
 - [x] **A-D7 Extracción real — CUMPLIDO (informe 2026-12-15).** 2291 canales extraídos de fuentes
   descubiertas (`Free-TV/IPTV/playlist.m3u8` y documentos vecinos), con URL íntegra.
