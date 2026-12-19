@@ -55,6 +55,12 @@ provider-issued `review acknowledge-approved`. No se usó consentimiento ni invo
 `next_reason: "approved_acknowledgement_required"` y el token exacto ejecutado. No hay hallazgos GGA
 bloqueantes sobre el candidato documental de trazabilidad.
 
+Los dos commits posteriores son exclusivamente pasivos: registrar el propio resultado GGA y añadir una
+nota de trazabilidad al release. El preflight final devolvió
+`next_reason: "acknowledged_predecessor_passive_delta"`, `action: "stop"`, sin nueva autoridad: el cambio
+es una delta pasiva sobre el candidato aprobado y no requiere nueva revisión. Se conserva esa salida como
+evidencia de cobertura del estado final.
+
 ## 6. Hallazgos y correcciones
 
 Los hallazgos de auditoría independiente anterior (URLs redactadas sin proyección, health sobre URLs
