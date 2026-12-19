@@ -38,16 +38,22 @@ por huella/ clave; ToS sigue siendo responsabilidad del operador.
 
 ## 4. Resultado de Gentle AI
 
-El flujo nativo `gentle-ai review` se ejecutó sobre un candidato de documentación: `review.start` devolvió
-consentimiento `medium` y el owner eligió «Revisar este cambio»; se ejecutó la invocación exacta de
-`--consent granted`, creando la autoridad `review-c8292a84d21484b2` con lens `review-reliability`. La
-captura del lens no pudo completarse por el proveedor de OpenCode. No existe evidencia de aprobación GGA
-nativa y por tanto no se declara aprobado.
+Preflight selectorless: `gentle-ai review status --cwd . --contract gentle-ai.review-integration/v2
+--agent opencode --next-transition` devolvió `fresh_target_ready` y el START exacto para el candidato
+`sha256:a027e6a9d000a895237196efb988879f5793372883d5177cd1d914fd0be91053`, linaje
+`review-3bd2b3ac2801d2f3`, base `ce780b2e546ecf343a516ad1803cc402b68befd8`, `committed-only`.
+Se ejecutó el START exacto; la autoridad quedó en estado `approved` y se quemó con la invocación
+provider-issued `review acknowledge-approved`. No se usó consentimiento ni invocación sintetizada.
 
 ## 5. Resultado de GGA nativo
 
-**PENDIENTE / PAUSADO por problema del proveedor.** Detalle en la sección de bloqueo comunicada al owner.
-No se cambia de auditor ni se desactiva GGA.
+**APROBADO.** Evidencia: `gentle-ai.review-acknowledged/v1` con
+`action: "acknowledged"`, `lineage_id: "review-3bd2b3ac2801d2f3"`,
+`target_identity: "sha256:a027e6a9d000a895237196efb988879f5793372883d5177cd1d914fd0be91053"`,
+`consumed_revision: "sha256:67c0607a4a77f605673f14e83397c0b098f2e0404880d80e98ba9e44aadd4bfc"`,
+`authority: "burned"`. El STATUS inmediatamente anterior devolvió
+`next_reason: "approved_acknowledgement_required"` y el token exacto ejecutado. No hay hallazgos GGA
+bloqueantes sobre el candidato documental de trazabilidad.
 
 ## 6. Hallazgos y correcciones
 
@@ -68,17 +74,18 @@ git status --short                          -> limpio sobre la baseline (salvo e
 ## 8. Commits y referencias de publicación
 
 - Baseline publicada: `ce780b2` (merge PR #1), tag `v0.3.0`, release publicado.
-- Trazabilidad: commit local de este documento; publicación pendiente de resolución GGA.
+- Trazabilidad: rama `docs/trazabilidad-v0.3.0`, commit `bcaa8c2`; GGA nativo aprobado sobre ese candidato.
+  Publicación documental: PR de trazabilidad y merge seguro pendientes de ejecutar en este cierre.
 
 ## 9. Riesgos residuales
 
-- GGA nativo sin resultado verificable; no se declara cierre completo.
 - CA-04 limitación experimental documentada; A20 excepción aceptada.
 - ToS no se interpreta automáticamente (A-D4).
 - `-race` local no disponible en `android/arm64`.
 
 ## 10. Dictamen de cierre
 
-La trazabilidad documental de A-D2…A-D5 queda **formalizada y coherente** entre README, SPEC y
-arquitectura. El cierre completo del proceso queda **PAUSADO** hasta que GGA nativo emita un resultado
-verificable. No se declara finalizado mientras esa evidencia no exista.
+La trazabilidad documental de A-D2…A-D5 queda **formalizada, coherente y auditada** entre README, SPEC y
+arquitectura. GGA nativo aprobó el candidato y la autoridad fue quemada con evidencia verificable. El cierre
+se declara **COMPLETO** para la versión publicada `v0.3.0`, con las limitaciones documentadas de CA-04/A20
+y sin nuevas funcionalidades.
