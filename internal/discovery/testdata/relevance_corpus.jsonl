@@ -1,0 +1,60 @@
+{"category": "list_iptv", "expected_state": "accepted", "snippet": "lista de canales", "title": "IPTV 0", "url": "https://listas.test/canal0.m3u8"}
+{"category": "list_iptv", "expected_state": "accepted", "snippet": "lista de canales", "title": "IPTV 1", "url": "https://listas.test/canal1.m3u8"}
+{"category": "list_iptv", "expected_state": "accepted", "snippet": "lista de canales", "title": "IPTV 2", "url": "https://listas.test/canal2.m3u8"}
+{"category": "list_iptv", "expected_state": "accepted", "snippet": "lista de canales", "title": "IPTV 3", "url": "https://listas.test/canal3.m3u8"}
+{"category": "list_iptv", "expected_state": "accepted", "snippet": "lista de canales", "title": "IPTV 4", "url": "https://listas.test/canal4.m3u8"}
+{"category": "list_iptv", "expected_state": "accepted", "snippet": "lista de canales", "title": "IPTV 5", "url": "https://listas.test/canal5.m3u8"}
+{"category": "list_iptv", "expected_state": "accepted", "snippet": "lista de canales", "title": "IPTV 6", "url": "https://listas.test/canal6.m3u8"}
+{"category": "list_iptv", "expected_state": "accepted", "snippet": "lista de canales", "title": "IPTV 7", "url": "https://listas.test/canal7.m3u8"}
+{"category": "list_iptv", "expected_state": "accepted", "snippet": "lista de canales", "title": "IPTV 8", "url": "https://listas.test/canal8.m3u8"}
+{"category": "list_iptv", "expected_state": "accepted", "snippet": "lista de canales", "title": "IPTV 9", "url": "https://listas.test/canal9.m3u8"}
+{"category": "hls_manifest", "expected_state": "accepted", "snippet": "EXT-X-STREAM-INF", "title": "manifest 0", "url": "https://hls.test/live0/master.m3u8"}
+{"category": "hls_manifest", "expected_state": "accepted", "snippet": "EXT-X-STREAM-INF", "title": "manifest 1", "url": "https://hls.test/live1/master.m3u8"}
+{"category": "hls_manifest", "expected_state": "accepted", "snippet": "EXT-X-STREAM-INF", "title": "manifest 2", "url": "https://hls.test/live2/master.m3u8"}
+{"category": "hls_manifest", "expected_state": "accepted", "snippet": "EXT-X-STREAM-INF", "title": "manifest 3", "url": "https://hls.test/live3/master.m3u8"}
+{"category": "hls_manifest", "expected_state": "accepted", "snippet": "EXT-X-STREAM-INF", "title": "manifest 4", "url": "https://hls.test/live4/master.m3u8"}
+{"category": "hls_manifest", "expected_state": "accepted", "snippet": "EXT-X-STREAM-INF", "title": "manifest 5", "url": "https://hls.test/live5/master.m3u8"}
+{"category": "hls_manifest", "expected_state": "accepted", "snippet": "EXT-X-STREAM-INF", "title": "manifest 6", "url": "https://hls.test/live6/master.m3u8"}
+{"category": "hls_manifest", "expected_state": "accepted", "snippet": "EXT-X-STREAM-INF", "title": "manifest 7", "url": "https://hls.test/live7/master.m3u8"}
+{"category": "media_resource", "expected_state": "uncertain", "snippet": "segmento de transporte", "title": "video", "url": "https://cdn.test/stream0.ts"}
+{"category": "media_resource", "expected_state": "uncertain", "snippet": "segmento de transporte", "title": "video", "url": "https://cdn.test/stream1.ts"}
+{"category": "media_resource", "expected_state": "uncertain", "snippet": "segmento de transporte", "title": "video", "url": "https://cdn.test/stream2.ts"}
+{"category": "media_resource", "expected_state": "uncertain", "snippet": "segmento de transporte", "title": "video", "url": "https://cdn.test/stream3.ts"}
+{"category": "media_resource", "expected_state": "uncertain", "snippet": "segmento de transporte", "title": "video", "url": "https://cdn.test/stream4.ts"}
+{"category": "media_resource", "expected_state": "uncertain", "snippet": "segmento de transporte", "title": "video", "url": "https://cdn.test/stream5.ts"}
+{"category": "media_resource", "expected_state": "uncertain", "snippet": "segmento de transporte", "title": "video", "url": "https://cdn.test/stream6.ts"}
+{"category": "media_resource", "expected_state": "uncertain", "snippet": "segmento de transporte", "title": "video", "url": "https://cdn.test/stream7.ts"}
+{"category": "catalog_directory", "expected_state": "accepted", "snippet": "enlaces m3u publicos", "title": "directorio iptv", "url": "https://directorio.test/iptv/catalogo0"}
+{"category": "catalog_directory", "expected_state": "accepted", "snippet": "enlaces m3u publicos", "title": "directorio iptv", "url": "https://directorio.test/iptv/catalogo1"}
+{"category": "catalog_directory", "expected_state": "accepted", "snippet": "enlaces m3u publicos", "title": "directorio iptv", "url": "https://directorio.test/iptv/catalogo2"}
+{"category": "catalog_directory", "expected_state": "accepted", "snippet": "enlaces m3u publicos", "title": "directorio iptv", "url": "https://directorio.test/iptv/catalogo3"}
+{"category": "catalog_directory", "expected_state": "accepted", "snippet": "enlaces m3u publicos", "title": "directorio iptv", "url": "https://directorio.test/iptv/catalogo4"}
+{"category": "catalog_directory", "expected_state": "accepted", "snippet": "enlaces m3u publicos", "title": "directorio iptv", "url": "https://directorio.test/iptv/catalogo5"}
+{"category": "catalog_directory", "expected_state": "accepted", "snippet": "enlaces m3u publicos", "title": "directorio iptv", "url": "https://directorio.test/iptv/catalogo6"}
+{"category": "catalog_directory", "expected_state": "accepted", "snippet": "enlaces m3u publicos", "title": "directorio iptv", "url": "https://directorio.test/iptv/catalogo7"}
+{"category": "info_page", "expected_state": "uncertain", "snippet": "noticia sobre iptv y canales", "title": "novedades del sector", "url": "https://blog.test/noticia0"}
+{"category": "info_page", "expected_state": "uncertain", "snippet": "noticia sobre iptv y canales", "title": "novedades del sector", "url": "https://blog.test/noticia1"}
+{"category": "info_page", "expected_state": "uncertain", "snippet": "noticia sobre iptv y canales", "title": "novedades del sector", "url": "https://blog.test/noticia2"}
+{"category": "info_page", "expected_state": "uncertain", "snippet": "noticia sobre iptv y canales", "title": "novedades del sector", "url": "https://blog.test/noticia3"}
+{"category": "info_page", "expected_state": "uncertain", "snippet": "noticia sobre iptv y canales", "title": "novedades del sector", "url": "https://blog.test/noticia4"}
+{"category": "info_page", "expected_state": "uncertain", "snippet": "noticia sobre iptv y canales", "title": "novedades del sector", "url": "https://blog.test/noticia5"}
+{"category": "info_page", "expected_state": "uncertain", "snippet": "noticia sobre iptv y canales", "title": "novedades del sector", "url": "https://blog.test/noticia6"}
+{"category": "info_page", "expected_state": "uncertain", "snippet": "noticia sobre iptv y canales", "title": "novedades del sector", "url": "https://blog.test/noticia7"}
+{"category": "repository", "expected_state": "accepted", "snippet": "listas publicas", "title": "repositorio", "url": "https://github.com/usuario/iptv-0"}
+{"category": "repository", "expected_state": "accepted", "snippet": "listas publicas", "title": "repositorio", "url": "https://github.com/usuario/iptv-1"}
+{"category": "repository", "expected_state": "accepted", "snippet": "listas publicas", "title": "repositorio", "url": "https://github.com/usuario/iptv-2"}
+{"category": "repository", "expected_state": "accepted", "snippet": "listas publicas", "title": "repositorio", "url": "https://github.com/usuario/iptv-3"}
+{"category": "repository", "expected_state": "accepted", "snippet": "listas publicas", "title": "repositorio", "url": "https://github.com/usuario/iptv-4"}
+{"category": "repository", "expected_state": "accepted", "snippet": "listas publicas", "title": "repositorio", "url": "https://github.com/usuario/iptv-5"}
+{"category": "repository", "expected_state": "accepted", "snippet": "listas publicas", "title": "repositorio", "url": "https://github.com/usuario/iptv-6"}
+{"category": "repository", "expected_state": "accepted", "snippet": "listas publicas", "title": "repositorio", "url": "https://github.com/usuario/iptv-7"}
+{"category": "irrelevant_document", "expected_state": "rejected", "snippet": "descarga", "title": "documento", "url": "https://docs.test/archivo0.pdf"}
+{"category": "irrelevant_document", "expected_state": "rejected", "snippet": "descarga", "title": "documento", "url": "https://docs.test/archivo1.zip"}
+{"category": "irrelevant_document", "expected_state": "rejected", "snippet": "descarga", "title": "documento", "url": "https://docs.test/archivo2.exe"}
+{"category": "irrelevant_document", "expected_state": "rejected", "snippet": "descarga", "title": "documento", "url": "https://docs.test/archivo3.jpg"}
+{"category": "irrelevant_document", "expected_state": "rejected", "snippet": "descarga", "title": "documento", "url": "https://docs.test/archivo4.png"}
+{"category": "irrelevant_document", "expected_state": "rejected", "snippet": "descarga", "title": "documento", "url": "https://docs.test/archivo5.mp4"}
+{"category": "invalid_url", "expected_state": "rejected", "snippet": "texto", "title": "enlace", "url": "ftp://host.test/x.m3u"}
+{"category": "invalid_url", "expected_state": "rejected", "snippet": "texto", "title": "enlace", "url": "not-a-url"}
+{"category": "invalid_url", "expected_state": "rejected", "snippet": "texto", "title": "enlace", "url": "http://"}
+{"category": "invalid_url", "expected_state": "rejected", "snippet": "texto", "title": "enlace", "url": "javascript:alert(1)"}

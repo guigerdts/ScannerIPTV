@@ -1249,3 +1249,445 @@ func TestRunTruncationDetailIsBoundedWithSummary(t *testing.T) {
 		t.Fatalf("resumen de truncamiento ausente: %s", prov)
 	}
 }
+
+// T1.1 / P-RES-01: cada canal extraído produce un objeto individual, también los
+// acotados por MaxChannels; las URL se guardan redactadas (D6).
+func TestRunChannelResultsCoverExtractedAndLimited(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/robots.txt", func(w http.ResponseWriter, _ *http.Request) { http.NotFound(w, nil) })
+	mux.HandleFunc("/list.m3u", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "audio/x-mpegurl")
+		_, _ = w.Write([]byte("#EXTM3U\n" +
+			"#EXTINF:-1,A\nhttp://user:pass@127.0.0.1:1/a.ts?token=secret\n" +
+			"#EXTINF:-1,B\nhttp://127.0.0.1:1/b.ts\n" +
+			"#EXTINF:-1,C\nhttp://127.0.0.1:1/c.ts\n"))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	st := testRunSettings()
+	st.MaxChannels = 2
+	var got []contract.Channel
+	p := &stubRepoProvider{id: "github", status: StatusEnabled, cands: []Candidate{
+		{URL: srv.URL + "/list.m3u", Provider: "github", QueryID: "q1:results"},
+	}}
+	dir := t.TempDir()
+	rep, err := Run(context.Background(), RunOptions{
+		Settings:  st,
+		Providers: []Provider{p},
+		Seeds:     []string{"iptv"},
+		Crawler:   testCrawler(loopbackFetcher(2*time.Second, 2, nil), CrawlerOptions{}),
+		StateDir:  dir,
+		RunID:     "run-channel-results",
+		Now:       fixedNow,
+		OnSource: func(_ DiscoveredSource, chans []contract.Channel) {
+			got = append(got, chans...)
+		},
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("canales entregados = %d, quiero 2", len(got))
+	}
+	if rep.ResultModelName() != ResultModelV2 {
+		t.Fatalf("modelo de resultado = %q, quiero %q", rep.ResultModelName(), ResultModelV2)
+	}
+	if len(rep.Channels) != 3 {
+		t.Fatalf("objetos de canal = %d, quiero 3", len(rep.Channels))
+	}
+	emitted, limited := 0, 0
+	seen := map[string]bool{}
+	for _, c := range rep.Channels {
+		if c.ChannelID == "" {
+			t.Fatal("channel_id vacío")
+		}
+		if seen[c.ChannelID] {
+			t.Fatalf("channel_id duplicado %q", c.ChannelID)
+		}
+		seen[c.ChannelID] = true
+		if strings.Contains(c.RawURL, "secret") || strings.Contains(c.RawURL, "pass@") {
+			t.Fatalf("URL no redactada: %q", c.RawURL)
+		}
+		switch c.State {
+		case ChannelStateEmitted:
+			emitted++
+		case ChannelStateLimited:
+			limited++
+			if c.Reason == "" {
+				t.Fatalf("canal acotado sin motivo: %#v", c)
+			}
+		default:
+			t.Fatalf("estado de canal inesperado %q", c.State)
+		}
+	}
+	if emitted != 2 || limited != 1 {
+		t.Fatalf("estados: emitidos=%d acotados=%d, quiero 2/1", emitted, limited)
+	}
+	// Los objetos individuales también persisten en report.json, no solo en memoria.
+	data := mustReadFile(t, filepath.Join(dir, "run-channel-results", "report.json"))
+	var disk RunReport
+	if err := json.Unmarshal(data, &disk); err != nil {
+		t.Fatalf("releer report.json: %v", err)
+	}
+	if len(disk.Channels) != 3 || disk.ResultModelName() != ResultModelV2 {
+		t.Fatalf("report.json en disco: modelos=%q canales=%d", disk.ResultModelName(), len(disk.Channels))
+	}
+}
+
+// T1.2 / P-BUD-01, P-REAS-01: presupuesto por fases y razones tipadas visibles;
+// budget_exhausted nunca se fusiona con rejected.
+func TestRunBudgetPhasesAndTypedReasons(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/robots.txt", func(w http.ResponseWriter, _ *http.Request) { http.NotFound(w, nil) })
+	mux.HandleFunc("/list.m3u", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "audio/x-mpegurl")
+		_, _ = w.Write([]byte("#EXTM3U\n" +
+			"#EXTINF:-1,A\nhttp://127.0.0.1:1/a.ts\n" +
+			"#EXTINF:-1,B\nhttp://127.0.0.1:1/b.ts\n" +
+			"#EXTINF:-1,C\nhttp://127.0.0.1:1/c.ts\n"))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	st := testRunSettings()
+	st.MaxChannels = 2
+	p := &stubRepoProvider{id: "github", status: StatusEnabled, cands: []Candidate{
+		{URL: srv.URL + "/list.m3u", Provider: "github", QueryID: "q1:budget"},
+	}}
+	rep, err := Run(context.Background(), RunOptions{
+		Settings: st, Providers: []Provider{p}, Seeds: []string{"iptv"},
+		Crawler:  testCrawler(loopbackFetcher(2*time.Second, 2, nil), CrawlerOptions{}),
+		StateDir: t.TempDir(), RunID: "run-budget-phases", Now: fixedNow,
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	phases := map[string]BudgetPhaseReport{}
+	for _, b := range rep.BudgetPhases {
+		if b.Phase == "" || b.Limit <= 0 {
+			t.Fatalf("fase de presupuesto inválida: %#v", b)
+		}
+		phases[b.Phase] = b
+	}
+	for _, name := range []string{"candidates", "documents", "depth", "references", "channels"} {
+		if _, ok := phases[name]; !ok {
+			t.Fatalf("falta fase de presupuesto %q: %#v", name, rep.BudgetPhases)
+		}
+	}
+	if phases["channels"].Limit != 2 || phases["channels"].Used != 2 {
+		t.Fatalf("presupuesto de canales = %#v", phases["channels"])
+	}
+	if phases["channels"].Reason != ReasonChannelLimit {
+		t.Fatalf("motivo del tope de canales = %q", phases["channels"].Reason)
+	}
+	if rep.Reasons[ReasonChannelLimit] != 1 {
+		t.Fatalf("reasons[channel_limit] = %d, quiero 1: %#v", rep.Reasons[ReasonChannelLimit], rep.Reasons)
+	}
+	for _, key := range []string{ReasonReferenceLimit, string(ReasonBudgetExhausted), string(ReasonDepthExceeded), "rejected"} {
+		if _, ok := rep.Reasons[key]; !ok {
+			t.Fatalf("falta razón tipada %q en %#v", key, rep.Reasons)
+		}
+	}
+	if rep.Reasons["rejected"] != rep.Rejected || rep.Reasons[string(ReasonBudgetExhausted)] != rep.BudgetExhausted {
+		t.Fatalf("razones no cuadran con los totales: %#v", rep.Reasons)
+	}
+}
+
+// T1.1 / P-RES-02: un reporte anterior sin los campos nuevos se lee como
+// legacy_unknown y no se reescribe; el actual conserva su modelo al serializar.
+func TestLegacyReportReadbackIsUnknownModel(t *testing.T) {
+	legacy := `{"version":1,"run_id":"old","providers":[],"queries":[],"candidates":[],"documents":[],"sources":[],"budget":{"max_documents":250,"max_depth":2,"concurrency":1},"totals":{"providers":0,"queries":0,"candidates":0,"documents":0,"sources":0,"channels":0,"channels_extracted":0}}`
+	var rep RunReport
+	if err := json.Unmarshal([]byte(legacy), &rep); err != nil {
+		t.Fatalf("leer informe antiguo: %v", err)
+	}
+	if rep.ResultModelName() != ResultModelLegacy {
+		t.Fatalf("modelo=%q, quiero %q", rep.ResultModelName(), ResultModelLegacy)
+	}
+	if rep.Channels != nil || rep.BudgetPhases != nil || rep.Summary != nil || rep.Reasons != nil {
+		t.Fatal("el informe antiguo no debe ganar campos nuevos")
+	}
+	data, err := MarshalReport(RunReport{
+		Version: reportVersion, ResultModel: ResultModelV2, RunID: "new",
+		Channels: []ChannelReport{}, BudgetPhases: []BudgetPhaseReport{}, Reasons: map[string]int{},
+	})
+	if err != nil {
+		t.Fatalf("MarshalReport: %v", err)
+	}
+	var back RunReport
+	if err := json.Unmarshal(data, &back); err != nil {
+		t.Fatalf("releer informe nuevo: %v", err)
+	}
+	if back.ResultModelName() != ResultModelV2 {
+		t.Fatalf("modelo actual=%q, quiero %q", back.ResultModelName(), ResultModelV2)
+	}
+}
+
+// T1.3: el resumen de validación reutiliza contract.Verdict y separa la
+// observación de la escritura.
+func TestBuildValidationSummaryFromVerdicts(t *testing.T) {
+	verdicts := []contract.Verdict{
+		{State: contract.StateFunctional, Level: contract.LevelAdvance},
+		{State: contract.StateFunctionalWithWarnings, Level: contract.LevelAdvance},
+		{State: contract.StateUnavailable, Level: contract.LevelHTTP},
+		{State: contract.StateIndeterminate, Level: contract.LevelProbe},
+	}
+	observed := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
+	written := observed.Add(250 * time.Millisecond)
+	s := BuildValidationSummary(verdicts, observed, written)
+	if s.Total != 4 || s.Functional != 1 || s.WithWarnings != 1 || s.NonFunctional != 1 || s.Indeterminate != 1 {
+		t.Fatalf("conteos = %#v", s)
+	}
+	if s.LevelCounts[contract.LevelAdvance.String()] != 2 {
+		t.Fatalf("niveles = %#v", s.LevelCounts)
+	}
+	if s.DurationMs != 250 {
+		t.Fatalf("duración = %d ms, quiero 250", s.DurationMs)
+	}
+	if !s.ObservedAt.Equal(observed) || !s.WrittenAt.Equal(written) {
+		t.Fatalf("timestamps = observed %v written %v", s.ObservedAt, s.WrittenAt)
+	}
+	if len(s.Observations) != 4 {
+		t.Fatalf("observaciones = %d, quiero 4", len(s.Observations))
+	}
+	for _, o := range s.Observations {
+		if o.ObsID == "" || o.Verdict == "" || o.Level == "" {
+			t.Fatalf("observación incompleta: %#v", o)
+		}
+	}
+}
+
+// T1.1 (cierre): la identidad de los canales sobrevive a --resume; los canales
+// anteriores no se regeneran, los nuevos obtienen ID propio y los repetidos no
+// se duplican ni se reenvían al validador.
+func TestRunChannelIdentitySurvivesResume(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/robots.txt", func(w http.ResponseWriter, _ *http.Request) { http.NotFound(w, nil) })
+	mux.HandleFunc("/a.m3u", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "audio/x-mpegurl")
+		_, _ = w.Write([]byte("#EXTM3U\n#EXTINF:-1,A1\nhttp://127.0.0.1:1/a1.ts\n#EXTINF:-1,A2\nhttp://127.0.0.1:1/a2.ts\n"))
+	})
+	mux.HandleFunc("/b.m3u", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "audio/x-mpegurl")
+		_, _ = w.Write([]byte("#EXTM3U\n#EXTINF:-1,B1\nhttp://127.0.0.1:1/b1.ts\n#EXTINF:-1,B1-repetido\nhttp://127.0.0.1:1/b1.ts\n#EXTINF:-1,B2\nhttp://127.0.0.1:1/b2.ts\n"))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	st := testRunSettings()
+	st.MaxChannels = 5
+	st.AllowedContentTypes = []string{"", "application/vnd.apple.mpegurl", "audio/x-mpegurl"}
+	dir := t.TempDir()
+	var deliveredFirst, deliveredSecond int
+	opts := RunOptions{
+		Settings: st, Seeds: []string{"iptv"}, StateDir: dir, RunID: "run-ch-ident", Now: fixedNow,
+		OnSource: func(_ DiscoveredSource, chans []contract.Channel) { deliveredFirst += len(chans) },
+		Providers: []Provider{&stubRepoProvider{id: "github", status: StatusEnabled, cands: []Candidate{
+			{URL: srv.URL + "/a.m3u", Provider: "github", QueryID: "q1:ident"},
+		}}},
+		Crawler: testCrawler(loopbackFetcher(2*time.Second, 2, nil), CrawlerOptions{}),
+	}
+	first, err := Run(context.Background(), opts)
+	if err != nil {
+		t.Fatalf("primera Run: %v", err)
+	}
+	if len(first.Channels) != 2 || deliveredFirst != 2 {
+		t.Fatalf("primera corrida: canales=%d entregados=%d", len(first.Channels), deliveredFirst)
+	}
+	before := map[string]ChannelReport{}
+	for _, c := range first.Channels {
+		before[c.ChannelID] = c
+		if c.State != ChannelStateEmitted {
+			t.Fatalf("canal inicial no emitido: %#v", c)
+		}
+	}
+
+	opts.Resume = true
+	// Una consulta nueva tras la reanudación: la anterior ya estaba cerrada en
+	// pagination.json y no debe repetirse (DEF paginación), pero esta sí se consulta.
+	opts.Seeds = []string{"iptv nuevos"}
+	opts.OnSource = func(_ DiscoveredSource, chans []contract.Channel) { deliveredSecond += len(chans) }
+	opts.Providers = []Provider{&stubRepoProvider{id: "github", status: StatusEnabled, cands: []Candidate{
+		{URL: srv.URL + "/b.m3u", Provider: "github", QueryID: "q1:ident2"},
+	}}}
+	opts.Crawler = testCrawler(loopbackFetcher(2*time.Second, 2, nil), CrawlerOptions{})
+	second, err := Run(context.Background(), opts)
+	if err != nil {
+		t.Fatalf("Run resume: %v", err)
+	}
+	if len(second.Channels) != 5 {
+		t.Fatalf("canales tras reanudar = %d, quiero 5 (2 previos + 2 nuevos + 1 repetido descartado): %#v", len(second.Channels), second.Channels)
+	}
+	if deliveredSecond != 2 {
+		t.Fatalf("entregados al validador tras reanudar = %d, quiero 2", deliveredSecond)
+	}
+	seen := map[string]bool{}
+	for _, c := range second.Channels {
+		if seen[c.ChannelID] {
+			t.Fatalf("ChannelID duplicado %q", c.ChannelID)
+		}
+		seen[c.ChannelID] = true
+		if old, ok := before[c.ChannelID]; ok {
+			if old.ExtractionID != c.ExtractionID || old.DocumentID != c.DocumentID || old.RawURL != c.RawURL {
+				t.Fatalf("canal previo alterado: %#v contra %#v", c, old)
+			}
+		}
+		if c.State != ChannelStateEmitted && c.State != ChannelStateDiscarded {
+			t.Fatalf("estado no persistido: %#v", c)
+		}
+		if strings.Contains(c.RawURL, "b1.ts?") {
+			t.Fatalf("URL no redactada: %q", c.RawURL)
+		}
+	}
+	if second.Reasons["channel_duplicate"] != 1 {
+		t.Fatalf("canales repetidos contabilizados = %d, quiero 1: %#v", second.Reasons["channel_duplicate"], second.Reasons)
+	}
+	if second.Reasons["channel_collision"] != 0 {
+		t.Fatalf("colisiones = %d, quiero 0", second.Reasons["channel_collision"])
+	}
+	data := mustReadFile(t, filepath.Join(dir, "run-ch-ident", "report.json"))
+	var disk RunReport
+	if err := json.Unmarshal(data, &disk); err != nil {
+		t.Fatalf("releer informe: %v", err)
+	}
+	if len(disk.Channels) != 5 {
+		t.Fatalf("report.json en disco tiene %d canales, quiero 5", len(disk.Channels))
+	}
+}
+
+// T1.2 (cierre): motivos por fase agotada, reasons.truncated, evidencia que
+// apunta a registros persistidos y concurrencia observada, no configurada.
+func TestRunBudgetEvidenceAndObservedConcurrency(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/robots.txt", func(w http.ResponseWriter, _ *http.Request) { http.NotFound(w, nil) })
+	for _, name := range []string{"one", "two"} {
+		mux.HandleFunc("/"+name+".m3u", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "audio/x-mpegurl")
+			_, _ = w.Write([]byte("#EXTM3U\n#EXTINF:-1,X\nhttp://127.0.0.1:1/x.ts\n"))
+		})
+	}
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	st := testRunSettings()
+	st.MaxCandidates = 1 // el segundo candidato se descarta por presupuesto
+	dir := t.TempDir()
+	rep, err := Run(context.Background(), RunOptions{
+		Settings: st, Seeds: []string{"iptv"}, StateDir: dir, RunID: "run-budget-evidence", Now: fixedNow,
+		Providers: []Provider{&stubRepoProvider{id: "github", status: StatusEnabled, cands: []Candidate{
+			{URL: srv.URL + "/one.m3u", Provider: "github", QueryID: "q1:evidence"},
+			{URL: srv.URL + "/two.m3u", Provider: "github", QueryID: "q1:evidence"},
+		}}},
+		Crawler: testCrawler(loopbackFetcher(2*time.Second, 2, nil), CrawlerOptions{}),
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if rep.BudgetExhausted == 0 || rep.Truncated == 0 {
+		t.Fatalf("sin agotamiento observable: budget=%d trunc=%d", rep.BudgetExhausted, rep.Truncated)
+	}
+	if rep.Reasons["truncated"] != rep.Truncated {
+		t.Fatalf("reasons.truncated=%d, total=%d", rep.Reasons["truncated"], rep.Truncated)
+	}
+	if rep.Reasons[string(ReasonBudgetExhausted)] != rep.BudgetExhausted {
+		t.Fatalf("reasons.budget_exhausted no cuadra: %#v", rep.Reasons)
+	}
+	phases := map[string]BudgetPhaseReport{}
+	for _, b := range rep.BudgetPhases {
+		phases[b.Phase] = b
+	}
+	for _, name := range []string{"candidates", "documents"} {
+		if phases[name].Reason != string(ReasonBudgetExhausted) {
+			t.Fatalf("fase %q sin motivo de agotamiento: %#v", name, phases[name])
+		}
+		if !strings.HasPrefix(phases[name].Evidence, "frontier:") {
+			t.Fatalf("evidencia no verificable en fase %q: %q", name, phases[name].Evidence)
+		}
+	}
+	// La referencia de evidencia debe existir en frontier.jsonl.
+	frontierData := string(mustReadFile(t, filepath.Join(dir, "run-budget-evidence", "frontier.jsonl")))
+	ref := phases["candidates"].Evidence
+	seq := ref[strings.LastIndex(ref, ":")+1:]
+	if !strings.Contains(frontierData, `"seq":`+seq) {
+		t.Fatalf("referencia %q no resoluble en frontier.jsonl", ref)
+	}
+	if phases["channels"].Evidence != "" && !strings.Contains(rep.Channels[len(rep.Channels)-1].ChannelID, strings.TrimPrefix(phases["channels"].Evidence, "report:channel:")) {
+		t.Fatalf("evidencia de canales no resoluble: %q", phases["channels"].Evidence)
+	}
+	if phases["concurrency"].Limit != st.Concurrency || phases["concurrency"].Used != 1 {
+		t.Fatalf("concurrencia máxima: %#v (config=%d)", phases["concurrency"], st.Concurrency)
+	}
+	if phases["concurrency"].Reason != "observed_max" || phases["concurrency_avg"].Reason != "observed_average" {
+		t.Fatalf("concurrencia sin semántica explícita: %#v / %#v", phases["concurrency"], phases["concurrency_avg"])
+	}
+	if phases["concurrency_avg"].Used != 1 {
+		t.Fatalf("concurrencia promedio = %d, quiero 1", phases["concurrency_avg"].Used)
+	}
+}
+
+// DEF-19/DEF-20: el journal de descubrimiento permite reconstruir la ejecución
+// real con eventos tipados, secuencia única y redacción D6.
+func TestRunDiscoveryEventsReconstructExecution(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/robots.txt", func(w http.ResponseWriter, _ *http.Request) { http.NotFound(w, nil) })
+	mux.HandleFunc("/list.m3u", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "audio/x-mpegurl")
+		_, _ = w.Write([]byte("#EXTM3U\n" +
+			"#EXTINF:-1,A\nhttp://127.0.0.1:1/a.ts?token=SECRETO\n" +
+			"#EXTINF:-1,B\nhttp://127.0.0.1:1/b.ts\n"))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	st := testRunSettings()
+	st.AllowedContentTypes = []string{"", "application/vnd.apple.mpegurl", "audio/x-mpegurl"}
+	dir := t.TempDir()
+	rep, err := Run(context.Background(), RunOptions{
+		Settings: st, Seeds: []string{"iptv"}, StateDir: dir, RunID: "run-events", Now: fixedNow,
+		Providers: []Provider{&stubRepoProvider{id: "github", status: StatusEnabled, cands: []Candidate{
+			{URL: srv.URL + "/list.m3u", Provider: "github", QueryID: "q1:events"},
+		}}},
+		Crawler: testCrawler(loopbackFetcher(2*time.Second, 2, nil), CrawlerOptions{}),
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	data := string(mustReadFile(t, filepath.Join(dir, "run-events", "discovery-events.jsonl")))
+	if strings.Contains(data, "SECRETO") || strings.Contains(data, "token=SECRETO") {
+		t.Fatalf("eventos filtran datos sensibles: %s", data)
+	}
+	types := map[string]int{}
+	var prev uint64
+	for _, line := range strings.Split(strings.TrimSpace(data), "\n") {
+		var ev DiscoveryEvent
+		if err := json.Unmarshal([]byte(line), &ev); err != nil {
+			t.Fatalf("evento ilegible: %v", err)
+		}
+		if ev.Seq != prev+1 {
+			t.Fatalf("secuencia no monótona: %d tras %d", ev.Seq, prev)
+		}
+		prev = ev.Seq
+		types[ev.Type]++
+	}
+	for _, typ := range []string{"run_started", "provider_query", "candidate", "document", "extraction", "channel", "run_finished"} {
+		if types[typ] == 0 {
+			t.Fatalf("falta evento %q: %#v", typ, types)
+		}
+	}
+	if types["channel"] != len(rep.Channels) {
+		t.Fatalf("eventos de canal = %d, objetos = %d", types["channel"], len(rep.Channels))
+	}
+	var finished DiscoveryEvent
+	for _, line := range strings.Split(strings.TrimSpace(data), "\n") {
+		var ev DiscoveryEvent
+		_ = json.Unmarshal([]byte(line), &ev)
+		if ev.Type == "run_finished" {
+			finished = ev
+		}
+	}
+	if finished.Data["channels"].(float64) != float64(rep.Totals.Channels) ||
+		finished.Data["documents"].(float64) != float64(rep.Totals.Documents) {
+		t.Fatalf("run_finished no cuadra con el informe: %#v", finished.Data)
+	}
+}

@@ -7,7 +7,7 @@ backend propio y no certifica licencias. Todo se ejecuta en el equipo del usuari
 
 ```bash
 cd ScannerIPTV
-make build                 # binario iptvscan, CGO_ENABLED=0
+make build                 # binario bin/iptvscan, CGO_ENABLED=0
 go version                 # Go 1.27 o superior
 ffmpeg -version            # requerido para L4; ffprobe 9.0.2 recomendado
 ```
@@ -37,10 +37,10 @@ stdin.
 ## 3. Flujo clásico (sin cambios)
 
 ```bash
-iptvscan scan --input lista.m3u --output ListaIPTV.m3u
-iptvscan scan --input lista.m3u --include-warnings
-iptvscan xtream --host proveedor --user usuario --password-env IPTV_PASS
-iptvscan discover --dry-run --report descubrimiento.json
+bin/iptvscan scan --input lista.m3u --output ListaIPTV.m3u
+bin/iptvscan scan --input lista.m3u --include-warnings
+bin/iptvscan xtream --host proveedor --user usuario --password-env IPTV_PASS
+bin/iptvscan discover --dry-run --report descubrimiento.json
 ```
 
 Por defecto solo se exportan canales `FUNCIONAL` (D5). `--include-warnings` añade
@@ -50,14 +50,14 @@ estado se exporta. XMLTV se pasa con `--epg guia.xmltv` y sigue siendo un archiv
 ## 4. Índice SQLite
 
 ```bash
-iptvscan catalog init --config config.json
-iptvscan catalog import --dir runs/<run-id> --config config.json
-iptvscan catalog project --input lista.m3u --config config.json
-iptvscan catalog prune --config config.json
-iptvscan catalog query counts --config config.json
-iptvscan catalog query channels --state functional --limit 20 --config config.json
-iptvscan catalog query observations --channel <id> --config config.json
-iptvscan catalog query integrity --config config.json
+bin/iptvscan catalog init --config config.json
+bin/iptvscan catalog import --dir runs/<run-id> --config config.json
+bin/iptvscan catalog project --input lista.m3u --config config.json
+bin/iptvscan catalog prune --config config.json
+bin/iptvscan catalog query counts --config config.json
+bin/iptvscan catalog query channels --state functional --limit 20 --config config.json
+bin/iptvscan catalog query observations --channel <id> --config config.json
+bin/iptvscan catalog query integrity --config config.json
 ```
 
 La base es una proyección reconstruible de journal/discovery; borrarla no destruye la evidencia JSONL.
@@ -66,8 +66,8 @@ Importar dos veces el mismo directorio no duplica filas. Las consultas muestran 
 ## 5. Salud
 
 ```bash
-iptvscan health run --limit 10 --config config.json
-iptvscan health query --channel <id> --config config.json
+bin/iptvscan health run --limit 10 --config config.json
+bin/iptvscan health query --channel <id> --config config.json
 ```
 
 `health run` reutiliza la validación L0–L5 sobre hasta `--limit` canales del índice y guarda una observación
@@ -78,9 +78,9 @@ estado de validación ni autorizan exportación por sí solos.
 ## 6. EPG/XMLTV
 
 ```bash
-iptvscan epg import --file guia.xmltv --config config.json
-iptvscan epg match --config config.json
-iptvscan epg query --channel <id> --from 2026-12-18T00:00:00Z --to 2026-12-19T00:00:00Z --config config.json
+bin/iptvscan epg import --file guia.xmltv --config config.json
+bin/iptvscan epg match --config config.json
+bin/iptvscan epg query --channel <channel_id-del-catálogo> --from 2026-12-22T00:00:00Z --to 2026-12-22T23:59:59Z --config config.json
 ```
 
 La coincidencia prioriza `tvg-id` exacto; como respaldo usa nombre normalizado, registrando método y

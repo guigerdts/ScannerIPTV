@@ -139,7 +139,10 @@ func (g *GitHub) SearchRepositories(ctx context.Context, q Query, page Page) (Re
 	if num <= 0 {
 		num = 1
 	}
-	perPage := q.MaxResults
+	perPage := q.PageSize
+	if perPage <= 0 {
+		perPage = q.MaxResults
+	}
 	if perPage <= 0 {
 		perPage = 30
 	}

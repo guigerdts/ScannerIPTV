@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -27,6 +28,9 @@ type RunInfo struct {
 	Failed    []contract.SourceID
 	Truncated []contract.SourceID
 	Started   time.Time
+	// Environment solo contiene datos técnicos no sensibles (D4). Nunca rutas
+	// privadas, credenciales ni valores de configuración.
+	Environment map[string]string
 }
 
 // RealClock implementa contract.Clock con el reloj del sistema.
@@ -35,20 +39,45 @@ type RealClock struct{}
 // Now devuelve la hora actual en UTC.
 func (RealClock) Now() time.Time { return time.Now().UTC() }
 
+// TechnicalEnvironment produce únicamente datos técnicos no sensibles para D4.
+// No incluye rutas, variables de entorno ni credenciales.
+func TechnicalEnvironment(version string) map[string]string {
+	return map[string]string{
+		"os":         runtime.GOOS,
+		"arch":       runtime.GOARCH,
+		"go_version": runtime.Version(),
+		"cpus":       fmt.Sprintf("%d", runtime.NumCPU()),
+		"version":    version,
+	}
+}
+
+// levelNumber convierte contract.Level a la numeración L0–L5 del contrato
+// documental: L5 (advance) es 5, aunque el enum interno de Level valga 6 porque
+// incluye `none` en el índice 0. No cambia el significado de los niveles.
+func levelNumber(l contract.Level) int {
+	if l == contract.LevelNone {
+		return 0
+	}
+	return int(l) - 1
+}
+
 // Journal escribe events.jsonl, summary.json y, si se pide, state.jsonl.
 type Journal struct {
-	dir      string
-	events   *os.File
-	state    *os.File
-	clock    contract.Clock
-	started  time.Time
-	states   map[string]int
-	levels   map[string]int
-	warnings map[string]int
-	sources  map[string]int
-	verdicts int
-	info     RunInfo
-	closed   bool
+	dir          string
+	events       *os.File
+	state        *os.File
+	clock        contract.Clock
+	started      time.Time
+	states       map[string]int
+	levels       map[string]int
+	warnings     map[string]int
+	sources      map[string]int
+	verdicts     int
+	lastObserved time.Time
+	seq          uint64
+	finished     time.Time
+	info         RunInfo
+	closed       bool
 }
 
 // New crea el directorio de la corrida y escribe run.json.
@@ -58,6 +87,9 @@ func New(baseDir string, info RunInfo, withState bool, clk contract.Clock) (*Jou
 	}
 	if info.Started.IsZero() {
 		info.Started = clk.Now()
+	}
+	if info.Environment == nil {
+		info.Environment = TechnicalEnvironment(info.Version)
 	}
 	suffix, err := atomicfile.RandomHex(3)
 	if err != nil {
@@ -88,6 +120,11 @@ func New(baseDir string, info RunInfo, withState bool, clk contract.Clock) (*Jou
 		return nil, fmt.Errorf("events.jsonl: %w", err)
 	}
 	j.events = f
+	// Un journal reabierto continúa la secuencia persistida: nunca reinicia un
+	// seq ya usado (DEF-21), incluso tras reanudar una corrida.
+	if seq := lastEventSeq(filepath.Join(dir, "events.jsonl")); seq > j.seq {
+		j.seq = seq
+	}
 	if withState {
 		sf, err := os.OpenFile(filepath.Join(dir, "state.jsonl"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 		if err != nil {
@@ -103,10 +140,13 @@ func New(baseDir string, info RunInfo, withState bool, clk contract.Clock) (*Jou
 func (j *Journal) Dir() string { return j.dir }
 
 type evidenceLine struct {
-	Level string `json:"level"`
-	OK    bool   `json:"ok"`
-	Code  string `json:"code"`
-	DurMS int64  `json:"dur_ms,omitempty"`
+	Level    string `json:"level"`
+	LevelNum int    `json:"level_num"`
+	OK       bool   `json:"ok"`
+	Code     string `json:"code"`
+	Detail   string `json:"detail,omitempty"`
+	// DurMS siempre se serializa: `dur_ms` forma parte del contrato canónico.
+	DurMS int64 `json:"dur_ms"`
 }
 
 type warningLine struct {
@@ -115,12 +155,18 @@ type warningLine struct {
 }
 
 type eventLine struct {
-	Seq         int            `json:"seq"`
+	// Seq es la secuencia única y monótona del journal, no la posición del canal.
+	Seq         uint64         `json:"seq"`
+	Type        string         `json:"type,omitempty"`
+	ChannelSeq  int            `json:"channel_seq,omitempty"`
 	TS          string         `json:"ts"`
+	TSObserved  string         `json:"ts_observed"`
+	TSWritten   string         `json:"ts_written"`
 	Fingerprint string         `json:"fingerprint"`
 	URL         string         `json:"url"`
 	State       string         `json:"state"`
 	Level       string         `json:"level"`
+	LevelNum    int            `json:"level_num"`
 	Attempts    int            `json:"attempts"`
 	Evidence    []evidenceLine `json:"evidence,omitempty"`
 	Warnings    []warningLine  `json:"warnings,omitempty"`
@@ -131,18 +177,28 @@ func (j *Journal) Verdict(v contract.Verdict) error {
 	if j.closed {
 		return fmt.Errorf("journal cerrado")
 	}
+	observedAt := j.clock.Now()
+	j.lastObserved = observedAt
+	writtenAt := j.clock.Now()
+	j.seq++
 	line := eventLine{
-		Seq:         v.Channel.Seq,
-		TS:          j.clock.Now().Format(time.RFC3339),
+		Seq:         j.seq,
+		Type:        "validation",
+		ChannelSeq:  v.Channel.Seq,
+		TS:          observedAt.Format(time.RFC3339),
+		TSObserved:  observedAt.Format(time.RFC3339),
+		TSWritten:   writtenAt.Format(time.RFC3339),
 		Fingerprint: v.Channel.Fingerprint(),
 		URL:         v.Channel.Redacted(),
 		State:       v.State.String(),
 		Level:       v.Level.String(),
+		LevelNum:    levelNumber(v.Level),
 		Attempts:    v.Attempts,
 	}
 	for _, e := range v.Evidence {
 		line.Evidence = append(line.Evidence, evidenceLine{
-			Level: e.Level.String(), OK: e.OK, Code: e.Code,
+			Level: e.Level.String(), LevelNum: levelNumber(e.Level),
+			OK: e.OK, Code: e.Code, Detail: redactDetail(e.Detail),
 			DurMS: e.Dur.Milliseconds(),
 		})
 	}
@@ -170,6 +226,32 @@ func (j *Journal) Verdict(v contract.Verdict) error {
 	return nil
 }
 
+// Export registra en events.jsonl la exportación confirmada de un canal. Solo
+// se llama después del rename atómico: nunca se escribe un `export` especulativo.
+func (j *Journal) Export(fingerprint, rawURL string, committed bool) error {
+	if !committed {
+		return fmt.Errorf("journal: export requiere rename confirmado")
+	}
+	if j.closed {
+		return fmt.Errorf("journal cerrado")
+	}
+	observedAt := j.clock.Now()
+	j.lastObserved = observedAt
+	writtenAt := j.clock.Now()
+	j.seq++
+	line := eventLine{
+		Seq: j.seq, Type: "export", TS: observedAt.Format(time.RFC3339),
+		TSObserved: observedAt.Format(time.RFC3339), TSWritten: writtenAt.Format(time.RFC3339),
+		Fingerprint: fingerprint, URL: contract.Redact(rawURL), State: "exported",
+	}
+	if j.events != nil {
+		if err := json.NewEncoder(j.events).Encode(line); err != nil {
+			return fmt.Errorf("escribir evento de exportación: %w", err)
+		}
+	}
+	return nil
+}
+
 // Partial marca la corrida como parcial con las fuentes implicadas.
 func (j *Journal) Partial(failed, truncated []contract.SourceID) {
 	j.info.Partial = len(failed)+len(truncated) > 0
@@ -189,10 +271,19 @@ func (j *Journal) Close(keep int) error {
 	if j.state != nil {
 		_ = j.state.Close()
 	}
-	// run.json se reescribe al cerrar para reflejar el estado parcial definitivo.
+	finished := j.clock.Now()
+	j.finished = finished
+	// run.json se reescribe al cerrar con finished/duration_ms coherentes con
+	// summary.json (DEF-22); ambas representaciones salen del mismo instante.
 	if err := j.writeRunJSON(); err != nil {
 		return err
 	}
+	observed := j.lastObserved
+	if observed.IsZero() {
+		observed = j.started
+	}
+	// D1: el instante observado y el de escritura son distintos. Los campos son
+	// aditivos: un summary.json anterior sigue siendo legible sin pérdida.
 	summary := map[string]any{
 		"partial":           j.info.Partial,
 		"verdicts":          j.verdicts,
@@ -203,7 +294,10 @@ func (j *Journal) Close(keep int) error {
 		"sources_failed":    sourceIDs(j.info.Failed),
 		"sources_truncated": sourceIDs(j.info.Truncated),
 		"started":           j.started.Format(time.RFC3339),
-		"finished":          j.clock.Now().Format(time.RFC3339),
+		"finished":          finished.Format(time.RFC3339),
+		"duration_ms":       finished.Sub(j.started).Milliseconds(),
+		"ts_observed":       observed.Format(time.RFC3339),
+		"ts_written":        finished.Format(time.RFC3339),
 	}
 	data, err := json.MarshalIndent(summary, "", "  ")
 	if err != nil {
@@ -247,13 +341,18 @@ func (j *Journal) Source(kind contract.SourceKind) {
 
 func (j *Journal) writeRunJSON() error {
 	info := map[string]any{
-		"version": j.info.Version,
-		"command": redactArgs(j.info.Command),
-		"config":  redactedConfig(j.info.Config),
-		"seed":    j.info.Seed,
-		"started": j.started.Format(time.RFC3339),
-		"sources": sourceIDs(j.info.Sources),
-		"partial": j.info.Partial,
+		"version":     j.info.Version,
+		"command":     redactArgs(j.info.Command),
+		"config":      redactedConfig(j.info.Config),
+		"seed":        j.info.Seed,
+		"started":     j.started.Format(time.RFC3339),
+		"sources":     sourceIDs(j.info.Sources),
+		"partial":     j.info.Partial,
+		"environment": j.info.Environment,
+	}
+	if !j.finished.IsZero() {
+		info["finished"] = j.finished.Format(time.RFC3339)
+		info["duration_ms"] = j.finished.Sub(j.started).Milliseconds()
 	}
 	path := filepath.Join(j.dir, "run.json")
 	return atomicfile.Publish(path, func(w io.Writer) error {
@@ -311,6 +410,46 @@ func redactNode(v any) any {
 func isSensitiveKey(k string) bool {
 	l := strings.ToLower(k)
 	return strings.Contains(l, "password") || strings.Contains(l, "secret") || strings.Contains(l, "token")
+}
+
+// lastEventSeq devuelve el mayor seq ya persistido en events.jsonl.
+func lastEventSeq(path string) uint64 {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return 0
+	}
+	var max uint64
+	for _, line := range strings.Split(string(data), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		var ev struct {
+			Seq uint64 `json:"seq"`
+		}
+		if json.Unmarshal([]byte(line), &ev) == nil && ev.Seq > max {
+			max = ev.Seq
+		}
+	}
+	return max
+}
+
+// redactDetail aplica la misma denegación por defecto a los detalles de
+// evidencia: URLs completas y valores de claves sensibles se tapan (D5/D6).
+func redactDetail(s string) string {
+	if s == "" {
+		return ""
+	}
+	fields := strings.Fields(s)
+	for i, field := range fields {
+		if strings.Contains(field, "://") {
+			fields[i] = contract.Redact(field)
+			continue
+		}
+		if key, _, ok := strings.Cut(field, "="); ok && isSensitiveKey(key) {
+			fields[i] = key + "=***"
+		}
+	}
+	return strings.Join(fields, " ")
 }
 
 func redactURLText(s string) string {

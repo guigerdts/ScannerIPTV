@@ -16,7 +16,7 @@ URLs y no interpreta diagnósticos: ejecuta el scanner y recibe el archivo final
 
 | | |
 |---|---|
-| Estado | Fase 0 cerrada y ratificada · Fase 0 ampliada entregada · Fase 1 **aprobada el 2026-12-13** · Fases 2–3 implementadas · Fase 1 bis aprobada el 2026-12-14 · descubrimiento y validación reales **verificados el 2026-12-15** |
+| Estado | **v0.4.0 publicada** · Fase 0 cerrada y ratificada · Fase 1 aprobada el 2026-12-13 · Fase 1 bis aprobada el 2026-12-14 · correcciones T1.1–T9.2 cerradas y auditadas · descubrimiento, validación, catálogo y exportación verificados en corrida real · N-04 diferido no bloqueante |
 | Entorno objetivo | Ubuntu (aarch64) dentro de Termux, ejecución local |
 | Documento normativo | [`SPEC.md`](./SPEC.md) — **v2**, descubrimiento autónomo como núcleo |
 | Versión normativa anterior | [`docs/historico/SPEC-v1-original-2026-12-13.md`](docs/historico/SPEC-v1-original-2026-12-13.md) — v1 verbatim, sha256 `6da42f65…3790` |
@@ -997,15 +997,16 @@ Las decisiones D-A1…D-A10 están ratificadas en
 |---|---|
 | `iptvscan catalog init` | Crea el índice SQLite (`catalog/scanneriptv.db`, 0600/0700, `user_version=2`). |
 | `iptvscan catalog import --dir <corrida>` | Proyecta journal/discovery JSONL de forma idempotente (URLs redactadas). |
-| `iptvscan catalog project --input <ruta|URL>` | Proyecta una fuente en vivo con el validador real y guarda la URL completa en `channel_endpoints` (requerido para `health` y `export`). |
+| `iptvscan catalog project --input <ruta|URL> [--timeout <dur>] [--concurrency N]` | Proyecta una fuente en vivo con el validador real, contexto cancelable, presupuesto de tiempo y concurrencia acotada; guarda la URL completa en `channel_endpoints` (requerido para `health` y `export`). |
 | `iptvscan catalog prune` | Aplica la retención configurada a observaciones y health checks. |
 | `iptvscan catalog query (channels|observations|counts|integrity)` | Consultas de solo lectura; URLs redactadas. |
 | `iptvscan health run [--limit N]` | Lote acotado de revalidaciones L0–L5 sobre el catálogo; escribe `health_checks`. |
 | `iptvscan health query [--channel <id>]` | Historial de salud; nunca muestra URLs completas. |
 | `iptvscan epg import --file <guia.xmltv>` | Importa canales y programas XMLTV con topes y retention. |
 | `iptvscan epg match` | Asocia canales por `tvg-id` exacto o nombre normalizado con confianza. |
-| `iptvscan epg query [--channel <id>] [--from …] [--to …]` | Consulta programas por ventana temporal. |
+| `iptvscan epg query [--channel <id>] [--from …] [--to …]` | Consulta programas por ventana temporal; `--channel` es el `channel_id` del catálogo, no el `tvg-id`. |
 | `iptvscan export --from-catalog [--output …] [--include-warnings|--strict] [--use-health] [--epg-required] [--group …]` | Planificador opt-in: aplica D5, filtros explícitos, publicación atómica y manifiesto redactado. |
+| `iptvscan frontier compact --run <run_id> [--dir <state_dir>] [--config <json>]` | Mantenimiento explícito de frontier: publica snapshot y luego compacta el log, sin borrar tareas pendientes. |
 
 Nuevas secciones de configuración (esquema cerrado, validadas por `config.Validate`):
 

@@ -403,13 +403,16 @@ func upsertEndpointTx(ctx context.Context, tx *sql.Tx, u endpointUpsert, nowStr 
 		u.DirectivesJSON = `[]`
 	}
 	endpointID := contract.Fingerprint(u.ChannelID + "|" + u.URLFingerprint + "|" + u.HeadersHash)
+	// D-A4: una URL completa ya proyectada desde fuente viva nunca se sustituye
+	// por la forma redactada que aporta un journal importado.
 	_, err := tx.ExecContext(ctx, `
 		INSERT INTO channel_endpoints(endpoint_id, channel_id, url, url_fingerprint,
 			redacted_url, headers_hash, format, source_id, provenance_id,
 			attrs_json, directives_json, created_at, updated_at)
 		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(channel_id, url_fingerprint, headers_hash) DO UPDATE SET
-			url=excluded.url,
+			url=CASE WHEN channel_endpoints.url<>'' AND channel_endpoints.url NOT LIKE '%***%'
+				THEN channel_endpoints.url ELSE excluded.url END,
 			redacted_url=excluded.redacted_url,
 			format=CASE WHEN excluded.format<>'' THEN excluded.format ELSE channel_endpoints.format END,
 			source_id=CASE WHEN excluded.source_id<>'' THEN excluded.source_id ELSE channel_endpoints.source_id END,

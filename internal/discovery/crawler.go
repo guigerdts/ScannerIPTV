@@ -9,6 +9,7 @@ import (
 	"math"
 	"math/rand"
 	"mime"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -38,18 +39,21 @@ const (
 // CrawlerOptions configura el crawler. Los defaults no son mediciones: son las
 // propuestas ratificadas de 03 §3.
 type CrawlerOptions struct {
-	Fetcher          *transport.Fetcher
-	UserAgent        string
-	MaxWireBytes     int64
-	MaxDocumentBytes int64
-	RobotsTTL        time.Duration
-	RetryAttempts    int
-	RetryBase        time.Duration
-	RetryFactor      float64
-	RetryJitter      float64
-	RetryCap         time.Duration
-	RetrySeed        int64
-	Clock            func() time.Time
+	Fetcher   *transport.Fetcher
+	UserAgent string
+	// AllowedContentTypes es la allowlist efectiva de la corrida (N-02). Vacía
+	// significa la lista cerrada documentada; un subconjunto restringe el fetch.
+	AllowedContentTypes []string
+	MaxWireBytes        int64
+	MaxDocumentBytes    int64
+	RobotsTTL           time.Duration
+	RetryAttempts       int
+	RetryBase           time.Duration
+	RetryFactor         float64
+	RetryJitter         float64
+	RetryCap            time.Duration
+	RetrySeed           int64
+	Clock               func() time.Time
 }
 
 // Crawler convierte candidatos en documentos acotados. Mantiene las memorias de
@@ -125,7 +129,10 @@ func NewCrawler(opt CrawlerOptions) *Crawler {
 		opt.Clock = time.Now
 	}
 	if opt.UserAgent == "" {
-		opt.UserAgent = transport.DefaultUserAgent
+		opt.UserAgent = UserAgent("")
+	}
+	if len(opt.AllowedContentTypes) == 0 {
+		opt.AllowedContentTypes = defaultAllowedContentTypes()
 	}
 	if opt.Fetcher == nil {
 		// Solo para construcción directa (pruebas). La producción siempre inyecta el
@@ -232,7 +239,7 @@ func (c *Crawler) Fetch(ctx context.Context, cand Candidate) CrawlResult {
 	defer resp.Body.Close()
 
 	ctype := normalizeMediaType(resp.Header.Get("Content-Type"))
-	if !allowedContentType(ctype) {
+	if !c.contentTypeAllowed(ctype) {
 		res.Reason = "content_type_not_allowed"
 		res.Class = contract.ClassUnsupported
 		res.State = CrawlPermanentFailure
@@ -479,6 +486,29 @@ var allowedContentTypes = map[string]bool{
 }
 
 func allowedContentType(ct string) bool { return allowedContentTypes[ct] }
+
+// defaultAllowedContentTypes es la lista cerrada documentada, explicitada como
+// default. Ninguna decisión de fetch usa el mapa directamente: siempre pasa por
+// la allowlist configurada del crawler (N-02).
+func defaultAllowedContentTypes() []string {
+	out := make([]string, 0, len(allowedContentTypes))
+	for ct := range allowedContentTypes {
+		out = append(out, ct)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// contentTypeAllowed aplica la allowlist configurada. Un subconjunto restrictivo
+// cambia el comportamiento observable del crawler; el tipo se normaliza antes.
+func (c *Crawler) contentTypeAllowed(ct string) bool {
+	for _, allowed := range c.opt.AllowedContentTypes {
+		if strings.EqualFold(strings.TrimSpace(allowed), ct) {
+			return true
+		}
+	}
+	return false
+}
 
 // KnownContentType informa si el tipo (sin parámetros, en minúsculas) pertenece a la
 // lista cerrada de 03 §5. Es la única fuente de verdad que usa la validación de

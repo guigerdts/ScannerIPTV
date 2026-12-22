@@ -25,15 +25,26 @@ type ExportCandidate struct {
 	DirectivesJSON string
 }
 
-// ExportCandidates returns channels with a playback endpoint, newest first.
+// ExportCandidates returns one row per exportable channel, newest first.
+// N-06: D5 is applied before ranking, endpoints are collapsed to one per
+// channel and LIMIT counts channels, not JOIN rows. The planner still applies
+// the final D5 decision (including --include-warnings) on each returned row.
 func (c *Catalog) ExportCandidates(limit int) ([]ExportCandidate, error) {
 	rows, err := c.db.QueryContext(context.Background(), `
-		SELECT ch.channel_id, e.url, ch.redacted_url, ch.name, ch.tvg_id,
-		       ch.group_title, ch.logo, ch.state, ch.max_level,
-		       e.attrs_json, e.directives_json
-		FROM channels ch
-		JOIN channel_endpoints e ON e.channel_id = ch.channel_id
-		ORDER BY ch.last_seen DESC, ch.channel_id ASC
+		WITH ranked AS (
+			SELECT ch.channel_id, e.url, ch.redacted_url, ch.name, ch.tvg_id,
+			       ch.group_title, ch.logo, ch.state, ch.max_level,
+			       e.attrs_json, e.directives_json,
+			       ROW_NUMBER() OVER (PARTITION BY ch.channel_id
+			           ORDER BY e.updated_at DESC, e.endpoint_id ASC) AS rn
+			FROM channels ch
+			JOIN channel_endpoints e ON e.channel_id = ch.channel_id
+			WHERE ch.state IN ('functional', 'functional_with_warnings')
+		)
+		SELECT channel_id, url, redacted_url, name, tvg_id,
+		       group_title, logo, state, max_level, attrs_json, directives_json
+		FROM ranked WHERE rn = 1
+		ORDER BY channel_id ASC
 		LIMIT ?`, clampLimit(limit))
 	if err != nil {
 		return nil, fmt.Errorf("catalog: query export candidates: %w", err)

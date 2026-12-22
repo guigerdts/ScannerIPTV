@@ -39,10 +39,11 @@ func (s *stubProvider) SearchRepositories(ctx context.Context, q discovery.Query
 }
 
 type discoverReport struct {
-	Version   int    `json:"version"`
-	RunID     string `json:"run_id"`
-	DryRun    bool   `json:"dry_run"`
-	Providers []struct {
+	Version     int    `json:"version"`
+	ResultModel string `json:"result_model"`
+	RunID       string `json:"run_id"`
+	DryRun      bool   `json:"dry_run"`
+	Providers   []struct {
 		ID         string `json:"id"`
 		Status     string `json:"status"`
 		Queries    int    `json:"queries"`
@@ -65,6 +66,28 @@ type discoverReport struct {
 		Documents  int `json:"documents"`
 		Sources    int `json:"sources"`
 	} `json:"totals"`
+	Channels     []map[string]any `json:"channels"`
+	BudgetPhases []struct {
+		Phase string `json:"phase"`
+		Limit int    `json:"limit"`
+		Used  int    `json:"used"`
+	} `json:"budget_phases"`
+	Reasons map[string]int `json:"reasons"`
+	Summary *struct {
+		Validation *struct {
+			Total      int    `json:"total"`
+			DurationMs int64  `json:"duration_ms"`
+			ObservedAt string `json:"observed_at"`
+			WrittenAt  string `json:"written_at"`
+		} `json:"validation"`
+	} `json:"summary"`
+}
+
+func (r discoverReport) ResultModelName() string {
+	if r.ResultModel == "" {
+		return discovery.ResultModelLegacy
+	}
+	return r.ResultModel
 }
 
 func runDiscoverCLI(t *testing.T, deps discoverDeps, stdin string, args ...string) (int, string) {
@@ -375,5 +398,104 @@ func TestSourceRightsFlagRemoved(t *testing.T) {
 	}
 	if !strings.Contains(stderr, "source-rights") {
 		t.Fatalf("el error debe nombrar el flag retirado: %q", stderr)
+	}
+}
+
+// T1.1/T1.2: el informe publicado por el CLI conserva los campos aditivos del
+// modelo de resultado y el presupuesto por fases.
+func TestDiscoverReportCarriesAdditiveResultModel(t *testing.T) {
+	dir := t.TempDir()
+	cfg := writeCfg(t, fmt.Sprintf(`{"discovery":{"providers":["github"],"seeds":["iptv"],"state_dir":%q}}`,
+		filepath.ToSlash(dir)+"/state"))
+	out := filepath.Join(dir, "report.json")
+	code, stderr := runDiscoverCLI(t, factory(&stubProvider{id: "github", status: discovery.StatusEnabled}),
+		"", "discover", "--config", cfg, "--out", out)
+	if code != ExitOK {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	r := readReport(t, out)
+	if r.ResultModelName() != discovery.ResultModelV2 {
+		t.Fatalf("modelo = %q", r.ResultModelName())
+	}
+	if len(r.BudgetPhases) == 0 || len(r.Reasons) == 0 {
+		t.Fatalf("campos aditivos ausentes: budget=%#v reasons=%#v", r.BudgetPhases, r.Reasons)
+	}
+}
+
+// T1.3 / P-DEF13: el CLI proyecta los veredictos reales en summary.validation
+// antes de publicar, separando observación de escritura.
+func TestAttachValidationSummary(t *testing.T) {
+	rep := discovery.RunReport{ResultModel: discovery.ResultModelV2}
+	observed := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
+	written := observed.Add(150 * time.Millisecond)
+	attachValidationSummary(&rep, []contract.Verdict{
+		{State: contract.StateFunctional, Level: contract.LevelAdvance, Attempts: 1},
+		{State: contract.StateUnavailable, Level: contract.LevelTransport},
+	}, observed, written)
+	if rep.Summary == nil || rep.Summary.Validation == nil {
+		t.Fatal("summary.validation no adjuntado")
+	}
+	v := rep.Summary.Validation
+	if v.Total != 2 || v.Functional != 1 || v.NonFunctional != 1 {
+		t.Fatalf("summary.validation = %#v", v)
+	}
+	if v.DurationMs != 150 || len(v.Observations) != 2 {
+		t.Fatalf("observabilidad = %#v", v)
+	}
+	if !v.ObservedAt.Equal(observed) || !v.WrittenAt.Equal(written) {
+		t.Fatalf("timestamps = observed %v written %v", v.ObservedAt, v.WrittenAt)
+	}
+}
+
+// DEF-22: la salida CLI informa la duración de la corrida.
+func TestDiscoverReportsDuration(t *testing.T) {
+	dir := t.TempDir()
+	cfg := writeCfg(t, fmt.Sprintf(`{"discovery":{"providers":["github"],"seeds":["iptv"],"state_dir":%q}}`,
+		filepath.ToSlash(dir)+"/state"))
+	code, stderr := runDiscoverCLI(t, factory(&stubProvider{id: "github", status: discovery.StatusEnabled}),
+		"", "discover", "--config", cfg, "--out", filepath.Join(dir, "report.json"))
+	if code != ExitOK {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	if !strings.Contains(stderr, "duración:") || !strings.Contains(stderr, "ms") {
+		t.Fatalf("sin duración en la salida CLI: %q", stderr)
+	}
+}
+
+// T2.1: el CLI construye los proveedores web declarados desde la configuración.
+func TestDiscoverBuildsWebProviders(t *testing.T) {
+	cfg := config.Default()
+	cfg.Discovery.Providers = []string{"webindex", "websearch"}
+	cfg.Discovery.WebIndexes = []string{"https://example.test/index.html"}
+	cfg.Discovery.WebSearchURL = "https://example.test/search?q={q}&page={page}"
+	got, err := newDiscoverProviders(cfg, cfg.Discovery.Providers)
+	if err != nil {
+		t.Fatalf("proveedores: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("proveedores = %d, quiero 2", len(got))
+	}
+	for _, p := range got {
+		if p.Status() != discovery.StatusEnabled {
+			t.Fatalf("%s no está habilitado: %s", p.ID(), p.Status())
+		}
+	}
+}
+
+// T2.1: el proveedor de índice público tiene URL canónica sin configuración manual.
+func TestDiscoverBuildsRealWebProviders(t *testing.T) {
+	cfg := config.Default()
+	cfg.Discovery.Providers = []string{"hn", "iptvindex", "gitlab"}
+	got, err := newDiscoverProviders(cfg, cfg.Discovery.Providers)
+	if err != nil {
+		t.Fatalf("proveedores: %v", err)
+	}
+	if len(got) != 3 {
+		t.Fatalf("proveedores = %d, quiero 3", len(got))
+	}
+	for _, p := range got {
+		if p.Status() != discovery.StatusEnabled {
+			t.Fatalf("%s no habilitado: %s", p.ID(), p.Status())
+		}
 	}
 }

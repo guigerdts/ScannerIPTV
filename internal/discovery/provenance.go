@@ -38,16 +38,24 @@ var (
 type SubjectKind string
 
 const (
-	SubjectCandidate SubjectKind = "candidate"
-	SubjectSource    SubjectKind = "source"
-	SubjectChannel   SubjectKind = "channel"
-	SubjectDocument  SubjectKind = "document"
+	SubjectCandidate  SubjectKind = "candidate"
+	SubjectSource     SubjectKind = "source"
+	SubjectChannel    SubjectKind = "channel"
+	SubjectDocument   SubjectKind = "document"
+	SubjectProvider   SubjectKind = "provider"
+	SubjectQuery      SubjectKind = "query"
+	SubjectExtraction SubjectKind = "extraction"
+	SubjectEndpoint   SubjectKind = "endpoint"
+	SubjectValidation SubjectKind = "validation"
+	SubjectExport     SubjectKind = "export"
 )
 
 // Valid informa si el sujeto pertenece a la enumeración cerrada.
 func (k SubjectKind) Valid() bool {
 	switch k {
-	case SubjectCandidate, SubjectSource, SubjectChannel, SubjectDocument:
+	case SubjectCandidate, SubjectSource, SubjectChannel, SubjectDocument,
+		SubjectProvider, SubjectQuery, SubjectExtraction,
+		SubjectEndpoint, SubjectValidation, SubjectExport:
 		return true
 	}
 	return false

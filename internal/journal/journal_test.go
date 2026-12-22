@@ -170,3 +170,52 @@ func TestRotationKeepsNewest(t *testing.T) {
 		t.Fatalf("rotación: %d corridas", runs)
 	}
 }
+
+// T1.3 / D1: el resumen separa el instante observado del de escritura y expone
+// la duración de forma aditiva, sin romper summary.json anterior.
+type stepClock struct{ t time.Time }
+
+func (c *stepClock) Now() time.Time { return c.t }
+
+func TestSummarySeparatesObservedAndWrittenTimestamps(t *testing.T) {
+	base := t.TempDir()
+	start := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
+	clk := &stepClock{t: start}
+	j, err := New(base, RunInfo{Version: "test"}, false, clk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clk.t = start.Add(120 * time.Millisecond)
+	v := contract.Verdict{
+		Channel: contract.Channel{Seq: 1, Name: "A", RawURL: "http://example.test/a.ts"},
+		State:   contract.StateFunctional, Level: contract.LevelAdvance,
+		Evidence: []contract.Evidence{{Level: contract.LevelAdvance, OK: true, Code: "advance.ok", Dur: 40 * time.Millisecond}},
+	}
+	if err := j.Verdict(v); err != nil {
+		t.Fatal(err)
+	}
+	clk.t = start.Add(400 * time.Millisecond)
+	if err := j.Close(2); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(j.Dir(), "summary.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var summary map[string]any
+	if err := json.Unmarshal(data, &summary); err != nil {
+		t.Fatal(err)
+	}
+	if summary["ts_observed"] != start.Add(120*time.Millisecond).Format(time.RFC3339) {
+		t.Fatalf("ts_observed = %v", summary["ts_observed"])
+	}
+	if summary["ts_written"] != start.Add(400*time.Millisecond).Format(time.RFC3339) {
+		t.Fatalf("ts_written = %v", summary["ts_written"])
+	}
+	if summary["duration_ms"] != float64(400) {
+		t.Fatalf("duration_ms = %v, quiero 400", summary["duration_ms"])
+	}
+	if summary["states"].(map[string]any)["functional"] != float64(1) {
+		t.Fatalf("states = %v", summary["states"])
+	}
+}

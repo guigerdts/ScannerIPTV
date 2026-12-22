@@ -90,7 +90,9 @@ func TestStallWatchdogCancels(t *testing.T) {
 }
 
 func TestProgressPreventsStall(t *testing.T) {
-	e := New(Options{Workers: 1, PerHost: 1, StallTimeout: 40 * time.Millisecond})
+	// Margen amplio: bajo carga de la suite completa, 40 ms podían agotarse
+	// entre señales de progreso y volver la prueba intermitente.
+	e := New(Options{Workers: 1, PerHost: 1, StallTimeout: 200 * time.Millisecond})
 	err := Run(context.Background(), e, 1,
 		func(int) string { return "h" },
 		func(ctx context.Context, i int, progress func()) (int, error) {
@@ -133,8 +135,8 @@ func TestCancelStopsEverything(t *testing.T) {
 	}
 }
 
-// Regresión MEDIO: aunque la tarea devuelva un valor parcial sin error tras ser
-// cancelada, el estancamiento es un timeout reintentable y no un éxito.
+// D3 (corregido): el valor parcial se propaga, pero el estancamiento sigue
+// siendo un timeout reintentable y no un éxito.
 func TestStallWatchdogOverridesNilError(t *testing.T) {
 	e := New(Options{Workers: 1, PerHost: 1, StallTimeout: 30 * time.Millisecond})
 	var gotVal int
@@ -149,11 +151,48 @@ func TestStallWatchdogOverridesNilError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if gotVal != 0 {
-		t.Errorf("un valor de una tarea estancada no debe propagarse: %d", gotVal)
+	if gotVal != 42 {
+		t.Errorf("el valor parcial debe conservarse: %d", gotVal)
 	}
 	ce := apperr.AsError(gotErr)
 	if ce == nil || ce.Class != contract.ClassTimeout || !ce.Retryable {
 		t.Fatalf("estancamiento debe ser timeout reintentable: %#v", ce)
+	}
+}
+
+// D3: el watchdog conserva el veredicto parcial (evidencia e intentos) cuando la
+// tarea alcanzó a producirlo, y mantiene el cero cuando no hay nada que conservar.
+type partialWork struct {
+	evidence string
+	attempts int
+}
+
+func TestStallWatchdogPreservesPartialEvidenceAndAttempts(t *testing.T) {
+	want := partialWork{evidence: "net.ok;structure.container", attempts: 3}
+	got, err := runOne(context.Background(), 40*time.Millisecond, 0,
+		func(ctx context.Context, _ int, _ func()) (partialWork, error) {
+			<-ctx.Done()
+			return want, nil
+		})
+	ce := apperr.AsError(err)
+	if ce == nil || ce.Class != contract.ClassTimeout {
+		t.Fatalf("causa = %v, quiero ClassTimeout", err)
+	}
+	if got != want {
+		t.Fatalf("veredicto parcial perdido: %#v, quiero %#v", got, want)
+	}
+}
+
+func TestStallWatchdogWithoutPartialKeepsZero(t *testing.T) {
+	got, err := runOne(context.Background(), 40*time.Millisecond, 0,
+		func(ctx context.Context, _ int, _ func()) (partialWork, error) {
+			<-ctx.Done()
+			return partialWork{}, nil
+		})
+	if apperr.AsError(err) == nil {
+		t.Fatal("sin error de timeout")
+	}
+	if got.evidence != "" || got.attempts != 0 {
+		t.Fatalf("se inventó evidencia: %#v", got)
 	}
 }

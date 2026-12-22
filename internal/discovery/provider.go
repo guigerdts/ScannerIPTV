@@ -21,7 +21,11 @@ type Query struct {
 	Text       string
 	Params     map[string]string
 	MaxResults int
-	Budget     QueryBudget
+	// PageSize es el tamaño de cada página, distinto del tope total de
+	// candidatos. Permite consumir varias páginas sin que el primer corte
+	// global invalide la segunda página.
+	PageSize int
+	Budget   QueryBudget
 }
 
 // QueryBudget acota páginas, bytes y plazo de una consulta (por consulta, no por proveedor).
@@ -56,12 +60,25 @@ type Candidate struct {
 	Rank     int
 }
 
-// ResultPage es una página de candidatos en orden estable.
+// SourceEvidence es la procedencia verificable de una página o candidato.
+// Nunca contiene la URL completa: viaja redactada y con huella.
+type SourceEvidence struct {
+	Provider    ProviderID `json:"provider"`
+	QueryID     QueryID    `json:"query_id"`
+	Reference   string     `json:"reference"`
+	Fingerprint string     `json:"fingerprint"`
+	ObservedAt  string     `json:"observed_at,omitempty"`
+}
+
+// ResultPage es una página de candidatos en orden estable. Next es el cursor
+// real devuelto por el proveedor; StopReason nombra por qué se detuvo la página.
 type ResultPage struct {
-	Candidates []Candidate
-	Next       *Page
-	Partial    bool
-	Quota      QuotaState
+	Candidates     []Candidate
+	Next           *Page
+	Partial        bool
+	Quota          QuotaState
+	SourceEvidence []SourceEvidence
+	StopReason     string
 }
 
 // Provider es obligatorio para todo proveedor; las capacidades son opcionales.
@@ -104,6 +121,7 @@ type canonicalQuery struct {
 	Text       string            `json:"text"`
 	Params     map[string]string `json:"params"`
 	MaxResults int               `json:"max_results"`
+	PageSize   int               `json:"page_size"`
 	MaxPages   int               `json:"max_pages"`
 	MaxBytes   int64             `json:"max_bytes"`
 }
@@ -130,6 +148,7 @@ func CanonicalQueryJSON(provider ProviderID, q Query) []byte {
 		Text:       q.Text,
 		Params:     ordered,
 		MaxResults: q.MaxResults,
+		PageSize:   q.PageSize,
 		MaxPages:   q.Budget.MaxPages,
 		MaxBytes:   q.Budget.MaxBytes,
 	}
@@ -173,20 +192,24 @@ func SearchAll(ctx context.Context, providers []Provider, q Query) []SearchOutco
 	out := make([]SearchOutcome, 0, len(ordered))
 	for _, p := range ordered {
 		o := SearchOutcome{Provider: p.ID(), Status: p.Status()}
+		var res ResultPage
+		var err error
 		switch sp := p.(type) {
-		case RepositorySearcher:
-			res, err := sp.SearchRepositories(ctx, q, Page{})
-			o.Candidates, o.Partial, o.Quota, o.Err = res.Candidates, res.Partial, res.Quota, err
 		case Searcher:
-			res, err := sp.Search(ctx, q, Page{})
-			o.Candidates, o.Partial, o.Quota, o.Err = res.Candidates, res.Partial, res.Quota, err
-		case DirectorySearcher, DocumentSearcher, PublicIndexSearcher:
-			o.Err = NewError(contract.ClassUnsupported, "provider", "capability.unsupported", false,
-				"proveedor sin buscador genérico", nil)
+			res, err = sp.Search(ctx, q, Page{})
+		case RepositorySearcher:
+			res, err = sp.SearchRepositories(ctx, q, Page{})
+		case DirectorySearcher:
+			res, err = sp.SearchDirectory(ctx, q, Page{})
+		case DocumentSearcher:
+			res, err = sp.SearchDocuments(ctx, q, Page{})
+		case PublicIndexSearcher:
+			res, err = sp.SearchPublicIndex(ctx, q, Page{})
 		default:
-			o.Err = NewError(contract.ClassUnsupported, "provider", "capability.none", false,
+			err = NewError(contract.ClassUnsupported, "provider", "capability.none", false,
 				"proveedor sin capacidades de búsqueda", nil)
 		}
+		o.Candidates, o.Partial, o.Quota, o.Err = res.Candidates, res.Partial, res.Quota, err
 		if o.Err != nil && o.Status == StatusEnabled {
 			o.Status = StatusDegraded
 		}

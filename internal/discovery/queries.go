@@ -62,14 +62,15 @@ func generatedQueries(terms []string, limit int) []string {
 	out := make([]string, 0, limit)
 	seen := map[string]struct{}{}
 	add := func(q string) bool {
-		q = strings.TrimSpace(q)
+		q = normalizeQuery(q)
 		if q == "" {
 			return false
 		}
-		if _, ok := seen[q]; ok {
+		key := strings.ToLower(q)
+		if _, ok := seen[key]; ok {
 			return false
 		}
-		seen[q] = struct{}{}
+		seen[key] = struct{}{}
 		out = append(out, q)
 		return len(out) >= limit
 	}
@@ -78,10 +79,28 @@ func generatedQueries(terms []string, limit int) []string {
 			return out
 		}
 		for _, format := range queryFormats {
+			// No repetir el sufijo cuando el término ya lo contiene como palabra:
+			// "m3u" no debe generar la consulta duplicada "m3u m3u".
+			if hasQueryToken(term, format) {
+				continue
+			}
 			if add(term + " " + format) {
 				return out
 			}
 		}
 	}
 	return out
+}
+
+func normalizeQuery(q string) string {
+	return strings.Join(strings.Fields(q), " ")
+}
+
+func hasQueryToken(term, token string) bool {
+	for _, word := range strings.Fields(strings.ToLower(term)) {
+		if word == token || strings.TrimSuffix(strings.TrimPrefix(word, "."), "\"") == token {
+			return true
+		}
+	}
+	return false
 }

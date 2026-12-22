@@ -42,6 +42,10 @@ const (
 	LevelAdvance                // L5: el contenido avanza durante la ventana de validación
 )
 
+// La numeración documental L0–L5 es int(Level)-1 (LevelNone no tiene número).
+// events.jsonl emite de forma sincronizada `level` textual y `level_num`
+// documental, junto con `dur_ms` real: ver 03-reglas-de-funcionamiento.md §6.
+
 // Kind es el resultado de la detección por contenido. Nunca se deriva de la extensión.
 type Kind uint8
 

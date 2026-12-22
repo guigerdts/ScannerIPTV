@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"scanneriptv/internal/app"
 	"scanneriptv/internal/atomicfile"
@@ -56,26 +57,60 @@ func providerSettingsFrom(cfg config.Config) discovery.ProviderSettings {
 // pasar por flag.
 func newDiscoverProviders(cfg config.Config, ids []string) ([]discovery.Provider, error) {
 	settings := providerSettingsFrom(cfg)
-	out := make([]discovery.Provider, 0, len(ids))
-	for _, id := range ids {
-		switch id {
-		case "github":
-			out = append(out, discovery.NewGitHub(discovery.GitHubOptions{
-				UserAgent: "iptvscan/" + version(),
-				MaxBytes:  cfg.Discovery.MaxWireBytes,
-				Settings:  settings,
-			}))
-		case "gitlab":
-			out = append(out, discovery.NewGitLab(discovery.GitLabOptions{
-				UserAgent: "iptvscan/" + version(),
-				MaxBytes:  cfg.Discovery.MaxWireBytes,
-				Settings:  settings,
-			}))
-		default:
-			return nil, fmt.Errorf("proveedor no declarado %q", id)
-		}
+	ua := discovery.UserAgent(version())
+	registry := discovery.NewProviderRegistry()
+	register := func(id discovery.ProviderID, factory discovery.ProviderFactory) {
+		// El registro se construye aquí; un error sería un defecto de cableado.
+		_ = registry.Register(id, factory)
 	}
-	return out, nil
+	register("github", func(id discovery.ProviderID, opt discovery.ProviderOptions) (discovery.Provider, error) {
+		return discovery.NewGitHub(discovery.GitHubOptions{
+			UserAgent: ua, MaxBytes: cfg.Discovery.MaxWireBytes, Settings: settings,
+		}), nil
+	})
+	register("gitlab", func(id discovery.ProviderID, opt discovery.ProviderOptions) (discovery.Provider, error) {
+		return discovery.NewGitLab(discovery.GitLabOptions{
+			UserAgent: ua, MaxBytes: cfg.Discovery.MaxWireBytes, Settings: settings,
+		}), nil
+	})
+	register("webindex", func(id discovery.ProviderID, opt discovery.ProviderOptions) (discovery.Provider, error) {
+		return discovery.NewWebIndex(discovery.WebIndexOptions{
+			ID: id, Indexes: cfg.Discovery.WebIndexes, UserAgent: ua,
+			MaxBytes: cfg.Discovery.MaxWireBytes, Settings: settings,
+			AllowedContentTypes: cfg.Discovery.AllowedContentTypes,
+		}), nil
+	})
+	register("websearch", func(id discovery.ProviderID, opt discovery.ProviderOptions) (discovery.Provider, error) {
+		return discovery.NewWebIndex(discovery.WebIndexOptions{
+			ID: id, SearchTemplate: cfg.Discovery.WebSearchURL, UserAgent: ua,
+			MaxBytes: cfg.Discovery.MaxWireBytes, Settings: settings,
+			AllowedContentTypes: cfg.Discovery.AllowedContentTypes,
+		}), nil
+	})
+	register("hn", func(id discovery.ProviderID, opt discovery.ProviderOptions) (discovery.Provider, error) {
+		return discovery.NewHackerNews(discovery.HackerNewsOptions{
+			UserAgent: ua, MaxBytes: cfg.Discovery.MaxWireBytes, Settings: settings,
+		}), nil
+	})
+	register("iptvindex", func(id discovery.ProviderID, opt discovery.ProviderOptions) (discovery.Provider, error) {
+		indexes := cfg.Discovery.WebIndexes
+		if len(indexes) == 0 {
+			indexes = []string{discovery.PublicIPTVIndexURL}
+		}
+		return discovery.NewWebIndex(discovery.WebIndexOptions{
+			ID: id, Indexes: indexes, UserAgent: ua,
+			MaxBytes: cfg.Discovery.MaxWireBytes, Settings: settings,
+			AllowedContentTypes: append(cfg.Discovery.AllowedContentTypes, "audio/x-mpegurl"),
+		}), nil
+	})
+	parsed := make([]discovery.ProviderID, 0, len(ids))
+	for _, id := range ids {
+		parsed = append(parsed, discovery.ProviderID(id))
+	}
+	return registry.Build(parsed, discovery.ProviderOptions{
+		Settings: settings, UserAgent: ua, MaxBytes: cfg.Discovery.MaxWireBytes,
+		AllowedContentTypes: cfg.Discovery.AllowedContentTypes,
+	})
 }
 
 // runDiscoverWith ejecuta `discover` con dependencias inyectables. Aplica la
@@ -85,6 +120,7 @@ func runDiscoverWith(args []string, stdin io.Reader, stderr io.Writer, deps disc
 	if stderr == nil {
 		stderr = os.Stderr
 	}
+	started := time.Now()
 	_ = stdin
 	fs := flag.NewFlagSet("discover", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -95,13 +131,20 @@ func runDiscoverWith(args []string, stdin io.Reader, stderr io.Writer, deps disc
 	reportPathFlag := fs.String("report", "", "alias de --out para el informe JSON")
 	exportPath := fs.String("export", "", "archivo M3U de salida (default: export.output de la configuración)")
 	dryRun := fs.Bool("dry-run", false, "solo describir las consultas previstas e imprimir el informe por stderr; no consulta, no descarga, no escribe")
+	// DEF-22: la duración se informa una sola vez al final. En --dry-run la salida
+	// de stderr debe seguir siendo exclusivamente el JSON del informe.
+	defer func() {
+		if !*dryRun {
+			fmt.Fprintf(stderr, "duración: %dms\n", time.Since(started).Milliseconds())
+		}
+	}()
 	resume := fs.String("resume", "", "reanudar la corrida con este run_id en state_dir")
 	includeWarn := fs.Bool("include-warnings", false, "exportar también FUNCIONAL CON ADVERTENCIAS")
 	strict := fs.Bool("strict", false, "exportar solo FUNCIONAL (incompatible con --include-warnings)")
 	fs.Var(&providersFlag, "providers", "proveedores a consultar, separados por comas o repetibles (anula el archivo)")
 	fs.Var(&providerFlag, "provider", "proveedor a consultar (repetible; alias de --providers)")
-	if err := fs.Parse(args); err != nil {
-		return ExitUsage
+	if err := parseFlags(fs, args); err != nil {
+		return helpCode(err)
 	}
 	if fs.NArg() > 0 {
 		fmt.Fprintf(stderr, "error: argumentos posicionales no admitidos: %v\n", fs.Args())
@@ -152,6 +195,7 @@ func runDiscoverWith(args []string, stdin io.Reader, stderr io.Writer, deps disc
 	var channels []contract.Channel
 	report, runErr := discovery.Run(ctx, discovery.RunOptions{
 		Settings:  runSettingsFrom(cfg.Discovery, cfg.Transport, cfg.Detect, cfg.Limits),
+		UserAgent: discovery.UserAgent(version()),
 		Providers: providers,
 		Seeds:     cfg.Discovery.Seeds,
 		StateDir:  cfg.Discovery.StateDir,
@@ -165,7 +209,7 @@ func runDiscoverWith(args []string, stdin io.Reader, stderr io.Writer, deps disc
 	// Sólo es cancelación si el motor no completó. Una señal después de publicar el
 	// informe no convierte en cancelada una corrida ya confirmada.
 	if ctx.Err() != nil && runErr != nil {
-		return ExitCancelled
+		return exitFor("cancelled")
 	}
 
 	if *dryRun {
@@ -189,18 +233,36 @@ func runDiscoverWith(args []string, stdin io.Reader, stderr io.Writer, deps disc
 	if reportPath == "" {
 		reportPath = filepath.Join(cfg.Discovery.StateDir, report.RunID, "report.json")
 	}
-	if err := publishReport(ctx, reportPath, report); err != nil {
-		if cerr := ctx.Err(); cerr != nil && errors.Is(err, cerr) {
-			return ExitCancelled
+	// Publicación única: si hay validación, se retrasa hasta adjuntar el resumen
+	// (T1.3) para que el archivo y el valor devuelto nunca discorden.
+	publish := func(rep discovery.RunReport) int {
+		if err := publishReport(ctx, reportPath, rep); err != nil {
+			if cerr := ctx.Err(); cerr != nil && errors.Is(err, cerr) {
+				return ExitCancelled
+			}
+			fmt.Fprintf(stderr, "error: publicar informe: %v\n", err)
+			return ExitNoArtifact
 		}
-		fmt.Fprintf(stderr, "error: publicar informe: %v\n", err)
-		return ExitNoArtifact
+		return ExitOK
+	}
+	willValidate := runErr == nil && (len(channels) > 0 || *exportPath != "")
+	if !willValidate {
+		if code := publish(report); code != ExitOK {
+			return code
+		}
 	}
 	fmt.Fprintf(stderr,
 		"descubrimiento: %d proveedores, %d consultas, %d candidatos, %d repositorios, %d documentos, %d fuentes, %d canales (%d extraídos) → %s\n",
 		report.Totals.Providers, report.Totals.Queries, report.Totals.Candidates,
 		report.Totals.Repositories, report.Totals.Documents, report.Totals.Sources,
 		report.Totals.Channels, report.Totals.ChannelsExtracted, reportPath)
+	// T4.3: el corte de referencias y el resto de motivos son visibles en CLI,
+	// no solo en el JSON del informe.
+	fmt.Fprintf(stderr,
+		"motivos: rejected=%d truncated=%d budget_exhausted=%d depth_exceeded=%d reference_limit=%d channel_limit=%d\n",
+		report.Reasons["rejected"], report.Reasons["truncated"], report.Reasons["budget_exhausted"],
+		report.Reasons["depth_exceeded"], report.Reasons[discovery.ReasonReferenceLimit],
+		report.Reasons[discovery.ReasonChannelLimit])
 
 	if runErr != nil {
 		// El informe se publicó como diagnóstico de la corrida fallida; la salida 1
@@ -219,6 +281,7 @@ func runDiscoverWith(args []string, stdin io.Reader, stderr io.Writer, deps disc
 	if outFile == "" {
 		outFile = cfg.Export.Output
 	}
+	observedAt := time.Now()
 	code, vrep := app.Run(ctx, app.Options{
 		Config:      cfg,
 		Channels:    channels,
@@ -229,8 +292,40 @@ func runDiscoverWith(args []string, stdin io.Reader, stderr io.Writer, deps disc
 		Command:     []string{"discover"},
 		Stderr:      stderr,
 	})
+	attachValidationSummary(&report, vrep.Verdicts, observedAt, time.Now())
+	// T6.2: cierra el grafo de procedencia con endpoint/validation/export,
+	// conectado a los canales del informe ya persistido.
+	byFP := map[string]string{}
+	for _, c := range report.Channels {
+		if c.Fingerprint != "" {
+			byFP[c.Fingerprint] = c.ChannelID
+		}
+	}
+	exported := map[string]bool{}
+	includeWarnings := discoverIncludeWarnings(*includeWarn, cfg)
+	for _, v := range vrep.Verdicts {
+		fp := contract.Fingerprint(v.Channel.URL)
+		exported[fp] = vrep.Published && (v.State == contract.StateFunctional ||
+			(includeWarnings && v.State == contract.StateFunctionalWithWarnings))
+	}
+	runDir := filepath.Join(cfg.Discovery.StateDir, report.RunID)
+	if err := discovery.RecordTailOutcomes(runDir, report.RunID, discovery.TailOutcomes{
+		Verdicts: vrep.Verdicts, ChannelID: byFP, Exported: exported,
+	}, time.Now); err != nil {
+		fmt.Fprintf(stderr, "advertencia: procedencia final: %v\n", err)
+	}
+	if pcode := publish(report); pcode != ExitOK {
+		return pcode
+	}
 	fmt.Fprintf(stderr, "validación: %d canales, %d exportables\n", vrep.Entries, vrep.Exportable)
 	return app.ExitForRun(ctx, code, vrep)
+}
+
+// attachValidationSummary conecta los veredictos del validador con el informe
+// antes de publicarlo (T1.3). No reclasifica: solo proyecta contract.Verdict.
+func attachValidationSummary(rep *discovery.RunReport, verdicts []contract.Verdict, observedAt, writtenAt time.Time) {
+	summary := discovery.BuildValidationSummary(verdicts, observedAt, writtenAt)
+	rep.Summary = &discovery.RunSummary{Validation: &summary}
 }
 
 // discoverIncludeWarnings aplica la precedencia CLI > archivo: el flag activa
@@ -269,6 +364,8 @@ func runSettingsFrom(d config.Discovery, t config.Transport, det config.Detect, 
 		ConnectTimeout:          t.ConnectTimeout.Std(),
 		TLSTimeout:              t.TLSTimeout.Std(),
 		MaxCandidates:           d.MaxCandidates,
+		PageSize:                d.PageSize,
+		MaxPages:                d.MaxPages,
 		MaxDepth:                d.MaxDepth,
 		MaxDocuments:            d.MaxDocuments,
 		MaxDocumentsPerProvider: d.MaxDocumentsPerProvider,

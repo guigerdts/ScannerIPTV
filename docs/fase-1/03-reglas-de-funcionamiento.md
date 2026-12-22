@@ -313,11 +313,21 @@ runs/<run-id>/
 Línea de `events.jsonl`:
 
 ```json
-{"seq":1,"ts":"2026-12-13T20:00:00Z","fingerprint":"<sha256hex>","url":"<redactada>",
- "state":"functional","level":5,"attempts":1,
- "evidence":[{"level":5,"ok":true,"code":"advance.ok","dur_ms":6120}],
+{"seq":1,"ts":"2026-12-13T20:00:00Z","ts_observed":"2026-12-13T20:00:00Z",
+ "ts_written":"2026-12-13T20:00:01Z","fingerprint":"<sha256hex>","url":"<redactada>",
+ "state":"functional","level":"advance","level_num":5,"channel_seq":1,"attempts":1,
+ "evidence":[{"level":"advance","level_num":5,"ok":true,"code":"advance.ok",
+              "dur_ms":6120,"detail":""}],
  "warnings":[{"code":"meta.no_logo","class":"metadata"}]}
 ```
+
+**Representación canónica (D6).** `level` es textual (`advance`, `probe`, …) y
+`level_num` es su numeración L0–L5 documental: `advance` = 5, `probe` = 4, sin
+cambiar el significado de los niveles. `dur_ms` se serializa siempre, con el
+tiempo real medido en `Evidence.Dur`; `detail` conserva el detalle redactado.
+`seq` es la secuencia única y monótona del journal, no la posición del canal
+(que se conserva aparte como `channel_seq`). `ts_observed` y `ts_written`
+separan el instante de la observación del de escritura.
 
 ### 6.1 Política de redacción: denegar por defecto
 

@@ -39,8 +39,8 @@ func runHealthRun(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	cfgPath := fs.String("config", "", "archivo JSON de configuración")
 	limit := fs.Int("limit", 0, "máximo de canales a revalidar (0 = configuración)")
-	if err := fs.Parse(args); err != nil {
-		return ExitUsage
+	if err := parseFlags(fs, args); err != nil {
+		return helpCode(err)
 	}
 	if fs.NArg() > 0 {
 		fmt.Fprintf(stderr, "error: argumentos posicionales no admitidos: %v\n", fs.Args())
@@ -86,8 +86,8 @@ func runHealthQuery(args []string, stdout, stderr io.Writer) int {
 	cfgPath := fs.String("config", "", "archivo JSON de configuración")
 	channel := fs.String("channel", "", "channel_id a consultar (opcional)")
 	limit := fs.Int("limit", 0, "máximo de observaciones (0 = 100)")
-	if err := fs.Parse(args); err != nil {
-		return ExitUsage
+	if err := parseFlags(fs, args); err != nil {
+		return helpCode(err)
 	}
 	if fs.NArg() > 0 {
 		fmt.Fprintf(stderr, "error: argumentos posicionales no admitidos: %v\n", fs.Args())

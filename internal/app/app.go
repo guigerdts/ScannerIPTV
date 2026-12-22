@@ -53,8 +53,11 @@ type Report struct {
 	Exportable int
 	Entries    int
 	States     map[contract.State]int
-	Partial    bool
-	Warnings   int
+	// Verdicts son los veredictos ya calculados por el validador (T1.3). Permiten
+	// construir el resumen de validación del informe sin reimplementar classify.
+	Verdicts []contract.Verdict
+	Partial  bool
+	Warnings int
 	// Published indica que el rename atómico del M3U quedó confirmado (G-2). Una
 	// cancelación posterior no cambia este resultado.
 	Published bool
@@ -185,8 +188,15 @@ func Run(ctx context.Context, opt Options) (int, Report) {
 		func(i int, v contract.Verdict, jerr error) {
 			if jerr != nil {
 				// El watchdog u otro fallo del ejecutor es un veredicto de red
-				// (p. ej. ClassTimeout reintentable), no una cancelación del canal.
-				v = contract.Verdict{Channel: all[i], Err: apperr.AsError(jerr), Level: contract.LevelNone}
+				// reintentable, no una cancelación del canal. Se conserva el
+				// veredicto parcial (evidencia, intentos y estado de la operación)
+				// y solo se añade la causa real del timeout cuando falta.
+				if v.Channel.URL == "" {
+					v.Channel = all[i]
+				}
+				if v.Err == nil {
+					v.Err = apperr.AsError(jerr)
+				}
 			}
 			verdicts = append(verdicts, v)
 		})
@@ -242,6 +252,7 @@ func Run(ctx context.Context, opt Options) (int, Report) {
 
 	rep.Entries = len(all)
 	rep.Exportable = len(exportable)
+	rep.Verdicts = verdicts
 	partial := len(failed)+len(truncated) > 0
 	rep.Partial = partial
 	jr.Partial(failed, truncated)
@@ -270,6 +281,13 @@ func Run(ctx context.Context, opt Options) (int, Report) {
 			}
 		} else {
 			rep.Published = true
+			// T6.2: `export` solo después del rename atómico confirmado, con
+			// secuencia única del journal y URL redactada.
+			for _, ch := range exportable {
+				if err := jr.Export(ch.Fingerprint(), ch.URL, true); err != nil {
+					fmt.Fprintf(opt.Stderr, "advertencia: journal export: %v\n", err)
+				}
+			}
 			if opt.afterPublish != nil {
 				opt.afterPublish()
 			}

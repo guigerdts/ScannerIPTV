@@ -28,8 +28,8 @@ func runExport(args []string, _ io.Reader, stdout, stderr io.Writer) int {
 	epgRequired := fs.Bool("epg-required", false, "exigir programa EPG (opt-in)")
 	group := fs.String("group", "", "filtrar por group-title")
 	limit := fs.Int("limit", 0, "máximo de candidatos (0 = 100)")
-	if err := fs.Parse(args); err != nil {
-		return ExitUsage
+	if err := parseFlags(fs, args); err != nil {
+		return helpCode(err)
 	}
 	if *include && *strict {
 		fmt.Fprintln(stderr, "error: --include-warnings y --strict son excluyentes")
@@ -66,8 +66,10 @@ func runExport(args []string, _ io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "error: exportar desde catálogo: %v\n", err)
 		return ExitNoArtifact
 	}
-	if plan.ManifestError != "" {
-		fmt.Fprintf(stderr, "advertencia: M3U publicado; manifiesto no registrado: %s\n", plan.ManifestError)
+	published := plan.ManifestError == ""
+	if !published {
+		fmt.Fprintf(stderr, "M3U publicado; manifiesto no registrado: %s (salida %d)\n",
+			plan.ManifestError, ExitPublishedIncomplete)
 	}
 	out := struct {
 		Output        string `json:"output"`
@@ -76,11 +78,16 @@ func runExport(args []string, _ io.Reader, stdout, stderr io.Writer) int {
 		ManifestID    string `json:"manifest_id"`
 		Policy        string `json:"policy"`
 		ManifestError string `json:"manifest_error,omitempty"`
+		Published     bool   `json:"published"`
 	}{Output: cfg.Export.Output, Included: plan.Included, Excluded: plan.Excluded,
-		ManifestID: manifestID, Policy: plan.Policy, ManifestError: plan.ManifestError}
+		ManifestID: manifestID, Policy: plan.Policy, ManifestError: plan.ManifestError,
+		Published: published}
 	if err := writeJSON(stdout, out); err != nil {
 		fmt.Fprintf(stderr, "error: %v\n", err)
 		return ExitNoArtifact
+	}
+	if !published {
+		return exitFor("published_incomplete")
 	}
 	return ExitOK
 }

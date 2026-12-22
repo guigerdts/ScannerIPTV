@@ -57,7 +57,10 @@ func TestBuildD5DefaultAndOptions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Included != 1 || p.Excluded != 2 || p.Channels[0].Name != "A" {
+	// N-06: ExportCandidates aplica el prefiltrado D5 antes de seleccionar:
+	// indeterminate ya no entra en la consulta; functional_with_warnings sí entra
+	// y el planificador lo excluye con --include-warnings desactivado.
+	if p.Included != 1 || p.Excluded != 1 || p.Channels[0].Name != "A" {
 		t.Fatalf("default plan=%+v entries=%+v", p, p.Entries)
 	}
 

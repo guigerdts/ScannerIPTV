@@ -28,7 +28,29 @@ const (
 	ExitNoArtifact = 1
 	ExitUsage      = 2
 	ExitCancelled  = 3
+	// ExitPublishedIncomplete: el artefacto M3U fue publicado (rename confirmado)
+	// pero un registro posterior (manifiesto) no pudo completarse. No equivale a
+	// "sin artefacto" (T8.2/N-05).
+	ExitPublishedIncomplete = 4
 )
+
+// exitCodeMatrix es la matriz única de códigos de salida (T9.2/N-10). Todos los
+// comandos aplicables derivan su código de estas condiciones.
+var exitCodeMatrix = map[string]int{
+	"published":            ExitOK,
+	"published_incomplete": ExitPublishedIncomplete,
+	"no_artifact":          ExitNoArtifact,
+	"usage":                ExitUsage,
+	"cancelled":            ExitCancelled,
+}
+
+// exitFor traduce una condición de la matriz al código correspondiente.
+func exitFor(condition string) int {
+	if code, ok := exitCodeMatrix[condition]; ok {
+		return code
+	}
+	return ExitUsage
+}
 
 // multiString acumula un flag repetible.
 type multiString []string
@@ -58,6 +80,12 @@ func Run(args []string, stdin io.Reader, stderr io.Writer) int {
 		return runDiscover(args[1:], stdin, stderr)
 	case "catalog":
 		return runCatalog(args[1:], stdin, os.Stdout, stderr)
+	case "frontier":
+		if len(args) > 1 && args[1] == "compact" {
+			return runFrontierCompact(args[2:], os.Stdout, stderr)
+		}
+		printCommands(stderr, "frontier")
+		return exitFor("usage")
 	case "health":
 		return runHealth(args[1:], stdin, os.Stdout, stderr)
 	case "epg":
@@ -91,8 +119,8 @@ func runScan(args []string, stdin io.Reader, stderr io.Writer) int {
 	timeout := fs.Duration("timeout", 0, "timeout total por canal (0 = configuración)")
 	fs.Var(&inputs, "input", "ruta local o URL de lista (repetible)")
 	fs.Var(&epgs, "epg", "guía XMLTV opcional (repetible)")
-	if err := fs.Parse(args); err != nil {
-		return ExitUsage
+	if err := parseFlags(fs, args); err != nil {
+		return helpCode(err)
 	}
 	if fs.NArg() > 0 {
 		fmt.Fprintf(stderr, "error: argumentos posicionales no admitidos: %v\n", fs.Args())
@@ -136,8 +164,8 @@ func runXtream(args []string, stdin io.Reader, stderr io.Writer) int {
 	include := fs.Bool("include-warnings", false, "exportar también los canales con advertencias")
 	strict := fs.Bool("strict", false, "no exportar canales con advertencias")
 	strictSources := fs.Bool("strict-sources", false, "abortar si una fuente falla como unidad")
-	if err := fs.Parse(args); err != nil {
-		return ExitUsage
+	if err := parseFlags(fs, args); err != nil {
+		return helpCode(err)
 	}
 	if fs.NArg() > 0 {
 		fmt.Fprintf(stderr, "error: argumentos posicionales no admitidos: %v\n", fs.Args())
@@ -253,39 +281,12 @@ func applyOverrides(cfg *config.Config, jobs, perHost int, timeout time.Duration
 	return cfg.Validate()
 }
 
-func version() string { return "iptvscan 0.3.0 (producto ampliado)" }
+func version() string { return "iptvscan 0.4.0" }
 
 func usage(w io.Writer) {
-	fmt.Fprintln(w, `uso:
-  iptvscan scan --input <ruta|URL> [--input ...] [--epg <xml>]
-                [--output <archivo>] [--config <json>]
-                [--include-warnings | --strict] [--strict-sources]
-                [--jobs N] [--per-host N] [--timeout <dur>]
-  iptvscan xtream --host <host> --user <usuario>
-                  (--password-env <VAR> | --password-stdin)
-                  [--output <archivo>] [--config <json>]
-                  [--include-warnings | --strict] [--strict-sources]
-  iptvscan discover [--config <json>] [--provider <id> | --providers <id,...>]
-                    [--out <json> | --report <json>] [--export <m3u>]
-                    [--resume <run_id>] [--dry-run]
-                    [--include-warnings | --strict]
-  iptvscan catalog init [--config <json>]
-  iptvscan catalog import --dir <run-dir> [--config <json>]
-  iptvscan catalog project --input <ruta|URL> [--config <json>]
-  iptvscan catalog prune [--config <json>]
-  iptvscan catalog query (channels|observations|counts|integrity) [flags] [--config <json>]
-  iptvscan catalog project --input <ruta|URL> [--config <json>]
-  iptvscan catalog prune [--config <json>]
-  iptvscan health run [--limit N] [--config <json>]
-  iptvscan health query [--channel <id>] [--limit N] [--config <json>]
-  iptvscan epg import --file <guia.xmltv> [--config <json>]
-  iptvscan epg match [--limit N] [--config <json>]
-  iptvscan epg query [--channel <id>] [--from <RFC3339>] [--to <RFC3339>] [--limit N] [--config <json>]
-  iptvscan export --from-catalog [--output <m3u>] [--include-warnings | --strict]
-                  [--use-health] [--epg-required] [--group <nombre>] [--limit N] [--config <json>]
-  iptvscan version
-
-códigos de salida: 0 artefacto publicado, 1 sin artefacto, 2 uso/configuración, 3 cancelado`)
+	printCommands(w, "")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "códigos de salida: 0 artefacto publicado/ayuda, 1 sin artefacto, 2 uso/configuración, 3 cancelado, 4 publicado con registro posterior incompleto")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, NoticeResponsibility)
 }
@@ -323,21 +324,15 @@ func runCatalog(args []string, _ io.Reader, stdout, stderr io.Writer) int {
 }
 
 func catalogUsage(w io.Writer) {
-	fmt.Fprintln(w, `uso:
-  iptvscan catalog init [--config <json>]
-  iptvscan catalog import --dir <run-dir> [--config <json>]
-  iptvscan catalog query channels [--state <estado>] [--limit N] [--config <json>]
-  iptvscan catalog query observations [--channel <id>] [--since <RFC3339|dur>] [--limit N] [--config <json>]
-  iptvscan catalog query counts [--config <json>]
-  iptvscan catalog query integrity [--config <json>]`)
+	printCommands(w, "catalog")
 }
 
 func runCatalogInit(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("catalog init", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	cfgPath := fs.String("config", "", "archivo JSON de configuración")
-	if err := fs.Parse(args); err != nil {
-		return ExitUsage
+	if err := parseFlags(fs, args); err != nil {
+		return helpCode(err)
 	}
 	if fs.NArg() > 0 {
 		fmt.Fprintf(stderr, "error: argumentos posicionales no admitidos: %v\n", fs.Args())
@@ -369,8 +364,8 @@ func runCatalogImport(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	dir := fs.String("dir", "", "directorio de corrida (journal o discovery)")
 	cfgPath := fs.String("config", "", "archivo JSON de configuración")
-	if err := fs.Parse(args); err != nil {
-		return ExitUsage
+	if err := parseFlags(fs, args); err != nil {
+		return helpCode(err)
 	}
 	if fs.NArg() > 0 {
 		fmt.Fprintf(stderr, "error: argumentos posicionales no admitidos: %v\n", fs.Args())
@@ -419,6 +414,9 @@ func runCatalogQuery(args []string, stdout, stderr io.Writer) int {
 		return runCatalogQueryCounts(rest, stdout, stderr)
 	case "integrity":
 		return runCatalogQueryIntegrity(rest, stdout, stderr)
+	case "-h", "--help", "help":
+		catalogUsage(stderr)
+		return ExitOK
 	default:
 		fmt.Fprintf(stderr, "error: consulta de catálogo desconocida %q\n", kind)
 		catalogUsage(stderr)
@@ -445,8 +443,8 @@ func runCatalogQueryChannels(args []string, stdout, stderr io.Writer) int {
 	stateName := fs.String("state", "", "estado de validación (opcional)")
 	limit := fs.Int("limit", 100, "máximo de filas")
 	cfgPath := fs.String("config", "", "archivo JSON de configuración")
-	if err := fs.Parse(args); err != nil {
-		return ExitUsage
+	if err := parseFlags(fs, args); err != nil {
+		return helpCode(err)
 	}
 	if fs.NArg() > 0 {
 		fmt.Fprintf(stderr, "error: argumentos posicionales no admitidos: %v\n", fs.Args())
@@ -497,8 +495,8 @@ func runCatalogQueryObservations(args []string, stdout, stderr io.Writer) int {
 	sinceRaw := fs.String("since", "", "RFC3339 o duración (p. ej. 24h)")
 	limit := fs.Int("limit", 100, "máximo de filas")
 	cfgPath := fs.String("config", "", "archivo JSON de configuración")
-	if err := fs.Parse(args); err != nil {
-		return ExitUsage
+	if err := parseFlags(fs, args); err != nil {
+		return helpCode(err)
 	}
 	if fs.NArg() > 0 {
 		fmt.Fprintf(stderr, "error: argumentos posicionales no admitidos: %v\n", fs.Args())
@@ -555,8 +553,8 @@ func runCatalogQueryCounts(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("catalog query counts", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	cfgPath := fs.String("config", "", "archivo JSON de configuración")
-	if err := fs.Parse(args); err != nil {
-		return ExitUsage
+	if err := parseFlags(fs, args); err != nil {
+		return helpCode(err)
 	}
 	if fs.NArg() > 0 {
 		fmt.Fprintf(stderr, "error: argumentos posicionales no admitidos: %v\n", fs.Args())
@@ -583,8 +581,8 @@ func runCatalogQueryIntegrity(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("catalog query integrity", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	cfgPath := fs.String("config", "", "archivo JSON de configuración")
-	if err := fs.Parse(args); err != nil {
-		return ExitUsage
+	if err := parseFlags(fs, args); err != nil {
+		return helpCode(err)
 	}
 	if fs.NArg() > 0 {
 		fmt.Fprintf(stderr, "error: argumentos posicionales no admitidos: %v\n", fs.Args())

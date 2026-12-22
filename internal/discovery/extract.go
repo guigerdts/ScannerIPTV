@@ -71,11 +71,31 @@ type ExtractionResult struct {
 	Code       string
 	Truncated  bool
 	Dropped    int
+	// ReferencesOmitted cuenta solo las referencias cortadas por maxRefs; se
+	// suma a Dropped para hacer visible el límite de 500 (DEF-16).
+	ReferencesOmitted int
+	// H3/H4 se conservan por separado (DEF-15): un documento puede tener
+	// referencias y no canales sin que eso sea una extracción vacía genérica.
+	HasReferences    bool   `json:"has_references"`
+	HasChannels      bool   `json:"has_channels"`
+	ExtractionReason string `json:"extraction_reason,omitempty"`
+	// Diagnostic lleva fase, código, posición y muestra redactada (DEF-17).
+	Diagnostic Diagnostic `json:"diagnostic,omitempty"`
+}
+
+// Diagnostic es el contexto de observación de un fallo de extracción. Nunca
+// contiene secretos: la muestra pasa por redactSample antes de guardarse.
+type Diagnostic struct {
+	Phase    string `json:"phase"`
+	Code     string `json:"code"`
+	Position int    `json:"position"`
+	Sample   string `json:"sample,omitempty"`
 }
 
 // Extract decodifica, detecta y extrae un documento acotado. El resultado refleja
 // el estado C del eje de extracción y el código estable del desenlace.
-func Extract(in ExtractionInput) ExtractionResult {
+func Extract(in ExtractionInput) (res ExtractionResult) {
+	defer res.finalizeH3H4()
 	maxDoc := in.MaxDocumentBytes
 	if maxDoc <= 0 {
 		maxDoc = DefaultMaxDocumentBytes
@@ -93,7 +113,7 @@ func Extract(in ExtractionInput) ExtractionResult {
 		maxURL = DefaultMaxURLLength
 	}
 
-	res := ExtractionResult{State: ExtractEmpty}
+	res = ExtractionResult{State: ExtractEmpty}
 	body := in.Body
 	// El crawler ya recorta al techo (10 §1.1: size_exceeded = truncar). El extractor
 	// procesa ese prefijo acotado y lo declara truncado: nunca presenta el resultado
@@ -102,10 +122,12 @@ func Extract(in ExtractionInput) ExtractionResult {
 		body = body[:maxDoc]
 		res.Truncated = true
 		res.setCode("size_exceeded")
+		res.setDiagnostic("transport", "size_exceeded", body, 0)
 	}
 	if in.Truncated {
 		res.Truncated = true
 		res.setCode("size_exceeded")
+		res.setDiagnostic("transport", "size_exceeded", body, 0)
 	}
 
 	hdr := http.Header{}
@@ -122,6 +144,7 @@ func Extract(in ExtractionInput) ExtractionResult {
 		res.Document = "w3u"
 		res.State = ExtractUnsupportedFormat
 		res.setCode("unsupported_format")
+		res.setDiagnostic("detect", "unsupported_format", body, 0)
 		res.Warnings = append(res.Warnings, "extract.w3u_unsupported")
 		return res
 	}
@@ -137,6 +160,7 @@ func Extract(in ExtractionInput) ExtractionResult {
 		if err != nil {
 			res.State = ExtractParseError
 			res.setCode("parse_error")
+			res.setDiagnostic("m3u.parse", "parse_error", body, 0)
 			return res
 		}
 		res.Channels = pl.Channels
@@ -150,18 +174,21 @@ func Extract(in ExtractionInput) ExtractionResult {
 		if _, err := hls.ParseMaster(in.BaseURL, bytes.NewReader(body)); err != nil {
 			res.State = ExtractParseError
 			res.setCode("parse_error")
+			res.setDiagnostic("hls.master.parse", "parse_error", body, 0)
 		}
 	case contract.KindHLSMedia:
 		res.Document = "hls_media"
 		if _, err := hls.ParseMedia(in.BaseURL, bytes.NewReader(body)); err != nil {
 			res.State = ExtractParseError
 			res.setCode("parse_error")
+			res.setDiagnostic("hls.media.parse", "parse_error", body, 0)
 		}
 	case contract.KindDASHManifest:
 		res.Document = "dash"
 		if _, err := dash.Parse(in.BaseURL, bytes.NewReader(body)); err != nil {
 			res.State = ExtractParseError
 			res.setCode("parse_error")
+			res.setDiagnostic("dash.parse", "parse_error", body, 0)
 		}
 	case contract.KindMPEGTS:
 		res.Document = "mpegts"
@@ -170,6 +197,7 @@ func Extract(in ExtractionInput) ExtractionResult {
 		if _, err := epg.Parse(bytes.NewReader(body), maxRefs); err != nil {
 			res.State = ExtractParseError
 			res.setCode("parse_error")
+			res.setDiagnostic("xmltv.parse", "parse_error", body, 0)
 		}
 	case contract.KindDirectStream:
 		res.Document = "direct_stream"
@@ -179,13 +207,77 @@ func Extract(in ExtractionInput) ExtractionResult {
 		res.Document = "json_catalog"
 		res.State = ExtractUnsupportedFormat
 		res.setCode("unsupported_format")
+		res.setDiagnostic("detect", "unsupported_format", body, 0)
 		res.Warnings = append(res.Warnings, "extract.json_catalog_unsupported")
 	default:
 		res.Document = "unknown"
 		res.State = ExtractParseError
 		res.setCode("not_a_list")
+		res.setDiagnostic("detect", "not_a_list", body, 0)
 	}
 	return res
+}
+
+// finalizeH3H4 conserva los hechos observables por separado: H3 (había
+// referencias) y H4 (había canales). No cambia el enum de estados ni la
+// precedencia de classify; solo añade un motivo verificable.
+func (r *ExtractionResult) finalizeH3H4() {
+	r.HasReferences = len(r.References) > 0
+	r.HasChannels = len(r.Channels) > 0
+	switch {
+	case r.HasReferences && r.HasChannels:
+		r.ExtractionReason = "channels_extracted"
+	case r.HasReferences && !r.HasChannels:
+		r.ExtractionReason = "references_without_channels"
+	case !r.HasReferences && r.HasChannels:
+		r.ExtractionReason = "channels_without_references"
+	default:
+		r.ExtractionReason = "no_references_no_channels"
+	}
+}
+
+// setDiagnostic registra fase, código, posición y una muestra redactada.
+func (r *ExtractionResult) setDiagnostic(phase, code string, body []byte, pos int) {
+	if r.Diagnostic.Code != "" {
+		return
+	}
+	if pos < 0 {
+		pos = 0
+	}
+	if pos > len(body) {
+		pos = len(body)
+	}
+	end := pos + 96
+	if end > len(body) {
+		end = len(body)
+	}
+	r.Diagnostic = Diagnostic{
+		Phase: phase, Code: code, Position: pos, Sample: redactSample(string(body[pos:end])),
+	}
+}
+
+// redactSample aplica D6 también al diagnóstico: URLs completas y valores de
+// claves sensibles se tapan antes de persistir la muestra.
+func redactSample(s string) string {
+	if s == "" {
+		return ""
+	}
+	fields := strings.Fields(s)
+	for i, f := range fields {
+		if strings.Contains(f, "://") {
+			fields[i] = contract.Redact(f)
+			continue
+		}
+		if key, _, ok := strings.Cut(f, "="); ok {
+			lower := strings.ToLower(key)
+			if strings.Contains(lower, "token") || strings.Contains(lower, "secret") ||
+				strings.Contains(lower, "password") || strings.Contains(lower, "pass") ||
+				strings.Contains(lower, "key") {
+				fields[i] = key + "=***"
+			}
+		}
+	}
+	return strings.Join(fields, " ")
 }
 
 // setCode fija el primer código y su clase de error (conversión única, 10 §1.1).
@@ -251,15 +343,18 @@ func extractHTML(in ExtractionInput, body []byte, res ExtractionResult, maxRefs,
 		if isDepthError(err) {
 			res.State = ExtractParseError
 			res.setCode("doc.depth_exceeded")
+			res.setDiagnostic("html.parse", "doc.depth_exceeded", decoded, 0)
 			return res
 		}
 		res.State = ExtractParseError
 		res.setCode("parse_error")
+		res.setDiagnostic("html.parse", "parse_error", decoded, 0)
 		return res
 	}
 	if exceeded := depthExceeded(doc, parseDepthLimit); exceeded {
 		res.State = ExtractParseError
 		res.setCode("doc.depth_exceeded")
+		res.setDiagnostic("html.parse", "doc.depth_exceeded", decoded, 0)
 		return res
 	}
 
@@ -270,20 +365,24 @@ func extractHTML(in ExtractionInput, body []byte, res ExtractionResult, maxRefs,
 
 	refs, dropped, flags := collectReferences(doc, base, maxRefs, maxNodes, maxURL)
 	res.References = refs
-	res.Dropped = dropped
+	res.Dropped = dropped + flags.omitted
+	res.ReferencesOmitted = flags.omitted
 	if flags.referencesTruncated {
 		res.Warnings = append(res.Warnings, "extract.references_truncated")
 		res.Truncated = true
 		res.setCode("size_exceeded")
+		res.setDiagnostic("html.collect", "size_exceeded", decoded, 0)
 	}
 	if flags.nodesTruncated {
 		res.Warnings = append(res.Warnings, "extract.nodes_exceeded")
 		res.Truncated = true
 		res.setCode("size_exceeded")
+		res.setDiagnostic("html.collect", "size_exceeded", decoded, 0)
 	}
 	if flags.urlTooLong {
 		res.Warnings = append(res.Warnings, "extract.url_too_long")
 		res.setCode("size_exceeded")
+		res.setDiagnostic("html.collect", "size_exceeded", decoded, 0)
 	}
 	if len(refs) > 0 {
 		res.State = ExtractExtracted
@@ -391,6 +490,7 @@ type refFlags struct {
 	referencesTruncated bool
 	nodesTruncated      bool
 	urlTooLong          bool
+	omitted             int // referencias omitidas por el tope (límite de 500)
 }
 
 // collectReferences recorre el árbol en orden de documento (pre-orden, pila
@@ -407,6 +507,7 @@ func collectReferences(root *html.Node, base string, maxRefs, maxNodes, maxURL i
 
 	add := func(raw, origin string) {
 		if flags.referencesTruncated {
+			flags.omitted++
 			return
 		}
 		raw = strings.TrimSpace(raw)
@@ -448,6 +549,7 @@ func collectReferences(root *html.Node, base string, maxRefs, maxNodes, maxURL i
 		seen[fp] = struct{}{}
 		if len(refs) >= maxRefs {
 			flags.referencesTruncated = true
+			flags.omitted++
 			return
 		}
 		refs = append(refs, Reference{URL: resolved, Origin: origin, Resolved: resolved != raw})

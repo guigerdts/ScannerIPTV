@@ -99,6 +99,21 @@ func TestCatalogMigratesVersion1ToVersion2(t *testing.T) {
 	if n != 2 {
 		t.Fatalf("migration rows=%d", n)
 	}
+	// P-MIG-01: backup 0600 creado antes de migrar e integridad verificada.
+	matches, err := filepath.Glob(cfg.Storage.Path + ".migration-v1-*.backup")
+	if err != nil || len(matches) == 0 {
+		t.Fatalf("sin backup de migración: %v %v", matches, err)
+	}
+	info, err := os.Stat(matches[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("permisos de backup = %o, quiero 600", info.Mode().Perm())
+	}
+	if err := c.Integrity(); err != nil {
+		t.Fatalf("integridad tras reabrir: %v", err)
+	}
 }
 
 func TestCatalogRejectsUnknownSchemaAndCorruptFile(t *testing.T) {

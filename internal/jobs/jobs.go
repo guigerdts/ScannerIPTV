@@ -120,7 +120,6 @@ type result[T any] struct {
 
 // runOne ejecuta una tarea con watchdog de estancamiento.
 func runOne[T any](parent context.Context, stall time.Duration, i int, work Work[T]) (T, error) {
-	var zero T
 	jctx, cancel := context.WithCancel(parent)
 	defer cancel()
 
@@ -167,10 +166,10 @@ func runOne[T any](parent context.Context, stall time.Duration, i int, work Work
 	wasStalled := stalled
 	mu.Unlock()
 	if wasStalled {
-		// El watchdog canceló la tarea por estancamiento. Aunque work devuelva un
-		// valor parcial sin error, la causa es un timeout de red reintentable, no un
-		// veredicto del canal ni una cancelación del usuario.
-		return zero, apperr.Wrap(contract.ClassTimeout, "jobs", "job.stalled", true, fmt.Errorf("sin progreso durante %s", stall))
+		// El watchdog canceló la tarea por estancamiento: la causa es un timeout
+		// reintentable, pero el valor parcial que work alcanzó a producir (evidencia,
+		// intentos y estado de la operación) debe conservarse. Antes se descartaba.
+		return val, apperr.Wrap(contract.ClassTimeout, "jobs", "job.stalled", true, fmt.Errorf("sin progreso durante %s", stall))
 	}
 	return val, err
 }

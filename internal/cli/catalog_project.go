@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
-	"scanneriptv/internal/app"
 	"scanneriptv/internal/catalog"
+	"scanneriptv/internal/contract"
 	"scanneriptv/internal/detect"
 	"scanneriptv/internal/source"
 	"scanneriptv/internal/transport"
@@ -23,8 +25,10 @@ func runCatalogProject(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	input := fs.String("input", "", "ruta local o URL de la fuente a proyectar")
 	cfgPath := fs.String("config", "", "archivo JSON de configuración")
-	if err := fs.Parse(args); err != nil {
-		return ExitUsage
+	timeout := fs.Duration("timeout", 0, "presupuesto total de la proyección (0 usa el plazo de la corrida)")
+	concurrency := fs.Int("concurrency", 0, "validaciones simultáneas (0 usa jobs.workers de la configuración)")
+	if err := parseFlags(fs, args); err != nil {
+		return helpCode(err)
 	}
 	if strings.TrimSpace(*input) == "" || fs.NArg() > 0 {
 		fmt.Fprintln(stderr, "error: catalog project requiere --input y no acepta posicionales")
@@ -35,6 +39,13 @@ func runCatalogProject(args []string, stdout, stderr io.Writer) int {
 	if code != 0 {
 		return code
 	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if *timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, *timeout)
+		defer cancel()
+	}
 	fetcher := transport.New(transport.Settings{
 		AllowLoopback: cfg.Transport.AllowLoopback,
 		DNS:           cfg.Transport.DNSTimeout.Std(),
@@ -44,7 +55,7 @@ func runCatalogProject(args []string, stdout, stderr io.Writer) int {
 		MaxRedirects:  cfg.Transport.MaxRedirects,
 		KeepAlive:     cfg.Transport.KeepAlive,
 	})
-	res := source.Load(context.Background(), source.Settings{
+	res := source.Load(ctx, source.Settings{
 		Fetcher:       fetcher,
 		Detector:      detect.NewWithSniff(cfg.Detect.MinConfidence, int(cfg.Limits.SniffBytes)),
 		MaxBytes:      cfg.Limits.ManifestBytes,
@@ -63,8 +74,7 @@ func runCatalogProject(args []string, stdout, stderr io.Writer) int {
 	}
 	defer func() { _ = cat.Close() }()
 	runID := fmt.Sprintf("project-%d", time.Now().UnixNano())
-	states := map[string]int{}
-	projected := 0
+	channels := make([]contract.Channel, 0, len(res.Channels))
 	for _, ch := range res.Channels {
 		// M3U URLs may be relative to the playlist directory. The validator and
 		// the catalog need an unambiguous local path for playback.
@@ -83,18 +93,13 @@ func runCatalogProject(args []string, stdout, stderr io.Writer) int {
 			ch.URL = resolved
 			ch.RawURL = resolved
 		}
-		verdict := app.ValidateChannel(context.Background(), cfg, ch)
-		if _, err := cat.ProjectChannel(context.Background(), catalog.ChannelProjection{
-			Channel:  ch,
-			State:    verdict.State,
-			MaxLevel: verdict.Level,
-			RunID:    runID,
-		}); err != nil {
-			fmt.Fprintf(stderr, "error: proyectar canal: %v\n", err)
-			return ExitNoArtifact
-		}
-		states[verdict.State.String()]++
-		projected++
+		channels = append(channels, ch)
+	}
+	projected, states, perr := projectChannels(ctx, cfg, cat, channels, runID, stderr,
+		projectConfig{Workers: *concurrency, PerHost: cfg.Jobs.PerHost, StallTimeout: cfg.Jobs.StallTimeout.Std()})
+	if perr != nil {
+		fmt.Fprintf(stderr, "error: proyectar canales: %v\n", perr)
+		return ExitNoArtifact
 	}
 	out := struct {
 		SourceLabel string         `json:"source_label"`
@@ -116,8 +121,8 @@ func runCatalogPrune(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("catalog prune", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	cfgPath := fs.String("config", "", "archivo JSON de configuración")
-	if err := fs.Parse(args); err != nil {
-		return ExitUsage
+	if err := parseFlags(fs, args); err != nil {
+		return helpCode(err)
 	}
 	if fs.NArg() > 0 {
 		fmt.Fprintf(stderr, "error: argumentos posicionales no admitidos: %v\n", fs.Args())

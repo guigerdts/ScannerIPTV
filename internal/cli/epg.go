@@ -45,8 +45,8 @@ func runEPGImport(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	file := fs.String("file", "", "archivo XMLTV")
 	cfgPath := fs.String("config", "", "archivo JSON de configuración")
-	if err := fs.Parse(args); err != nil {
-		return ExitUsage
+	if err := parseFlags(fs, args); err != nil {
+		return helpCode(err)
 	}
 	if strings.TrimSpace(*file) == "" || fs.NArg() > 0 {
 		fmt.Fprintln(stderr, "error: epg import requiere --file y no acepta posicionales")
@@ -91,8 +91,8 @@ func runEPGMatch(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	cfgPath := fs.String("config", "", "archivo JSON de configuración")
 	limit := fs.Int("limit", 0, "máximo de canales a coincidir (0 = 100)")
-	if err := fs.Parse(args); err != nil {
-		return ExitUsage
+	if err := parseFlags(fs, args); err != nil {
+		return helpCode(err)
 	}
 	if fs.NArg() > 0 {
 		fmt.Fprintf(stderr, "error: argumentos posicionales no admitidos: %v\n", fs.Args())
@@ -132,8 +132,8 @@ func runEPGQuery(args []string, stdout, stderr io.Writer) int {
 	from := fs.String("from", "", "desde RFC3339 (opcional)")
 	to := fs.String("to", "", "hasta RFC3339 (opcional)")
 	limit := fs.Int("limit", 0, "máximo de programas (0 = 100)")
-	if err := fs.Parse(args); err != nil {
-		return ExitUsage
+	if err := parseFlags(fs, args); err != nil {
+		return helpCode(err)
 	}
 	if fs.NArg() > 0 {
 		fmt.Fprintf(stderr, "error: argumentos posicionales no admitidos: %v\n", fs.Args())

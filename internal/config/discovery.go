@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -34,11 +35,13 @@ type Discovery struct {
 	Seeds                   []string         `json:"seeds"`
 	StateDir                string           `json:"state_dir"`
 	MaxCandidates           int              `json:"max_candidates"`
+	PageSize                int              `json:"page_size,omitempty"`
 	MaxDepth                int              `json:"max_depth"`
 	MaxDocuments            int              `json:"max_documents"`
 	MaxDocumentsPerProvider int              `json:"max_documents_per_provider"`
 	MaxDocumentsPerDomain   int              `json:"max_documents_per_domain"`
 	MaxHosts                int              `json:"max_hosts"`
+	MaxPages                int              `json:"max_pages,omitempty"`
 	MaxRepositories         int              `json:"max_repositories"`
 	MaxRepositoryFiles      int              `json:"max_repository_files"`
 	MaxChannels             int              `json:"max_channels"`
@@ -57,12 +60,21 @@ type Discovery struct {
 	RobotsCacheTTL          Duration         `json:"robots_cache_ttl"`
 	AllowedSchemes          []string         `json:"allowed_schemes"`
 	AllowedContentTypes     []string         `json:"allowed_content_types"`
+	// WebIndexes son índices públicos declarados (directorios, catálogos, blogs,
+	// páginas y foros). Sin entradas el proveedor webindex queda inactivo.
+	WebIndexes []string `json:"web_indexes,omitempty"`
+	// WebSearchURL es la plantilla de un endpoint de búsqueda autorizado; admite
+	// {q} y {page}. Sin valor el proveedor websearch queda inactivo.
+	WebSearchURL string `json:"web_search_url,omitempty"`
 }
 
 // declaredProviders es la lista cerrada de proveedores declarados. Un id fuera de
 // ella es error de configuración (08 §2). Todos los declarados son públicos y sin
 // credenciales: GitHub y GitLab exponen sendas APIs oficiales.
-var declaredProviders = map[string]bool{"github": true, "gitlab": true}
+var declaredProviders = map[string]bool{
+	"github": true, "gitlab": true, "webindex": true, "websearch": true,
+	"hn": true, "iptvindex": true,
+}
 
 // discoveryContentTypes reproduce la lista cerrada de 03 §5 para los defaults; la
 // validación usa discovery.KnownContentType como única fuente de verdad.
@@ -79,11 +91,13 @@ func defaultDiscovery() Discovery {
 		Providers:               []string{"github", "gitlab"},
 		StateDir:                DefaultDiscoveryStateDir,
 		MaxCandidates:           1000,
+		PageSize:                30,
 		MaxDepth:                3,
 		MaxDocuments:            500,
 		MaxDocumentsPerProvider: 200,
 		MaxDocumentsPerDomain:   50,
 		MaxHosts:                100,
+		MaxPages:                5,
 		MaxRepositories:         8,
 		MaxRepositoryFiles:      50,
 		MaxChannels:             50,
@@ -134,6 +148,24 @@ func (d Discovery) validate() error {
 	}
 	if d.MaxCandidates < 1 || d.MaxCandidates > 1_000_000 {
 		return fail("max_candidates", d.MaxCandidates, "rango 1–1000000")
+	}
+	if d.PageSize < 0 || d.PageSize > 100 {
+		return fail("page_size", d.PageSize, "rango 0–100")
+	}
+	if d.MaxPages < 0 || d.MaxPages > 100 {
+		return fail("max_pages", d.MaxPages, "rango 0–100 (0 usa el default del proveedor)")
+	}
+	for _, raw := range d.WebIndexes {
+		u, err := url.Parse(raw)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return fail("web_indexes", raw, "se requiere una URL http(s) absoluta")
+		}
+	}
+	if d.WebSearchURL != "" {
+		u, err := url.Parse(strings.ReplaceAll(strings.ReplaceAll(d.WebSearchURL, "{q}", "q"), "{page}", "1"))
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return fail("web_search_url", d.WebSearchURL, "se requiere una URL http(s) absoluta")
+		}
 	}
 	if d.MaxDepth < 0 || d.MaxDepth > 10 {
 		return fail("max_depth", d.MaxDepth, "rango 0–10")

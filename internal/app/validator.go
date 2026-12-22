@@ -123,6 +123,8 @@ type revPlan struct {
 func (v *validator) validate(ctx context.Context, ch contract.Channel, progress func()) contract.Verdict {
 	ver := contract.Verdict{Channel: ch, Level: contract.LevelNone}
 	var ev []contract.Evidence
+	startEvidenceClock(&ev)
+	defer stopEvidenceClock(&ev)
 	var warns []contract.Warning
 
 	ce, attempts, plan := v.inspect(ctx, &ver.Channel, &ev, &warns, progress)
@@ -177,7 +179,7 @@ func (v *validator) validate(ctx context.Context, ch contract.Channel, progress 
 // inspect recorre la escalera L0–L5 y devuelve solo errores que deciden estado.
 func (v *validator) inspect(ctx context.Context, ch *contract.Channel, ev *[]contract.Evidence, warns *[]contract.Warning, progress func()) (*contract.Error, int, revPlan) {
 	add := func(l contract.Level, ok bool, code, detail string) {
-		*ev = append(*ev, contract.Evidence{Level: l, OK: ok, Code: code, Detail: detail})
+		appendTimedEvidence(ev, contract.Evidence{Level: l, OK: ok, Code: code, Detail: detail})
 	}
 	// Resultado provisional de L4: se propaga por las cuatro rutas y solo se
 	// convierte en advertencia en validate si el canal alcanza L5.
@@ -202,7 +204,13 @@ func (v *validator) inspect(ctx context.Context, ch *contract.Channel, ev *[]con
 	data, hdr, final, attempts, firstByte, err := v.getSniff(sniffCtx, ch.URL, ch, sniffLimit)
 	cancelSniff()
 	if err != nil {
-		add(contract.LevelTransport, false, "net.fail", err.Code)
+		// D5: el código estable se conserva y el detalle real del error viaja en
+		// Evidence.Detail; el journal lo redacta, nunca lo generaliza ni lo pierde.
+		detail := err.Code
+		if err.Detail != "" {
+			detail = err.Code + ": " + err.Detail
+		}
+		add(contract.LevelTransport, false, "net.fail", detail)
 		return err, attempts, revPlan{}
 	}
 	progress()
@@ -525,14 +533,14 @@ func (v *validator) l4File(ctx context.Context, path string, ev *[]contract.Evid
 	if err != nil {
 		ce := apperr.AsError(err)
 		if errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
-			*ev = append(*ev, contract.Evidence{Level: contract.LevelProbe, OK: false, Code: "probe.unavailable", Detail: "ffprobe ausente"})
+			appendTimedEvidence(ev, contract.Evidence{Level: contract.LevelProbe, OK: false, Code: "probe.unavailable", Detail: "ffprobe ausente"})
 			return 0, nil
 		}
 		code := "probe.failed"
 		if ce != nil && ce.Code != "" {
 			code = ce.Code
 		}
-		*ev = append(*ev, contract.Evidence{Level: contract.LevelProbe, OK: false, Code: code, Detail: ceCode(ce)})
+		appendTimedEvidence(ev, contract.Evidence{Level: contract.LevelProbe, OK: false, Code: code, Detail: ceCode(ce)})
 		if ce != nil && ce.Class == contract.ClassFormat {
 			return 0, ce
 		}
@@ -541,7 +549,7 @@ func (v *validator) l4File(ctx context.Context, path string, ev *[]contract.Evid
 	// Un exceso de stdout es un límite de recursos, no un formato inválido:
 	// resultado tipado, sin probe.ok y sin format_error.
 	if res.OutputTruncated {
-		*ev = append(*ev, contract.Evidence{Level: contract.LevelProbe, OK: false, Code: "probe.output_truncated",
+		appendTimedEvidence(ev, contract.Evidence{Level: contract.LevelProbe, OK: false, Code: "probe.output_truncated",
 			Detail: "salida de ffprobe excedió limits.probe_output_bytes"})
 		return 0, nil
 	}
@@ -554,25 +562,25 @@ func (v *validator) l4File(ctx context.Context, path string, ev *[]contract.Evid
 			v.cfg.Validation.DecodeMinPackets, v.cfg.Validation.DecodeErrorRatio)
 		switch outcome {
 		case trackDecodeHigh:
-			*ev = append(*ev, contract.Evidence{Level: contract.LevelProbe, OK: false, Code: "probe.decode_errors_high",
+			appendTimedEvidence(ev, contract.Evidence{Level: contract.LevelProbe, OK: false, Code: "probe.decode_errors_high",
 				Detail: fmt.Sprintf("pista %d (%s) ratio=%.4f (%d/%d)", worst.StreamIndex, worst.Type, worstRatio, worst.Errors, worst.Units)})
 			return 0, nil
 		case trackDecodeInsufficient:
-			*ev = append(*ev, contract.Evidence{Level: contract.LevelProbe, OK: false, Code: "probe.decode_sample_insufficient",
+			appendTimedEvidence(ev, contract.Evidence{Level: contract.LevelProbe, OK: false, Code: "probe.decode_sample_insufficient",
 				Detail: fmt.Sprintf("pista %d (%s) muestra=%d errores=%d", worst.StreamIndex, worst.Type, worst.Units, worst.Errors)})
 			return 0, nil
 		}
 	} else {
 		// Estructura de paquetes/frames no reconocida: no se infiere E=0 ni se
 		// rechaza L4 por ratio; el criterio de pistas no cambia.
-		*ev = append(*ev, contract.Evidence{Level: contract.LevelProbe, OK: false, Code: "probe.decode_metric_unavailable",
+		appendTimedEvidence(ev, contract.Evidence{Level: contract.LevelProbe, OK: false, Code: "probe.decode_metric_unavailable",
 			Detail: "salida JSON sin packets_and_frames ni packets/frames"})
 	}
 	if len(res.Tracks) < v.cfg.Validation.MinTracks {
-		*ev = append(*ev, contract.Evidence{Level: contract.LevelProbe, OK: false, Code: "probe.too_few_tracks", Detail: fmt.Sprintf("%d pistas", len(res.Tracks))})
+		appendTimedEvidence(ev, contract.Evidence{Level: contract.LevelProbe, OK: false, Code: "probe.too_few_tracks", Detail: fmt.Sprintf("%d pistas", len(res.Tracks))})
 		return 0, nil
 	}
-	*ev = append(*ev, contract.Evidence{Level: contract.LevelProbe, OK: true, Code: "probe.ok", Detail: fmt.Sprintf("%d pistas", len(res.Tracks))})
+	appendTimedEvidence(ev, contract.Evidence{Level: contract.LevelProbe, OK: true, Code: "probe.ok", Detail: fmt.Sprintf("%d pistas", len(res.Tracks))})
 	if res.DecodeMetricAvailable {
 		if outcome == trackDecodeLow && decodeLow != nil {
 			// Métrica calculada aquí; la emisión se decide en validate cuando ya
@@ -655,14 +663,14 @@ func evaluateTrackDecode(tracks []contract.ProbeTrackDecode, minPackets int, rat
 func (v *validator) l4Bytes(ctx context.Context, data []byte, ev *[]contract.Evidence, warns *[]contract.Warning, decodeLow **contract.Warning) (int, *contract.Error) {
 	f, err := os.CreateTemp("", "iptvscan-l4-*.bin")
 	if err != nil {
-		*ev = append(*ev, contract.Evidence{Level: contract.LevelProbe, OK: false, Code: "probe.temp", Detail: "no se pudo crear temporal"})
+		appendTimedEvidence(ev, contract.Evidence{Level: contract.LevelProbe, OK: false, Code: "probe.temp", Detail: "no se pudo crear temporal"})
 		return 0, nil
 	}
 	name := f.Name()
 	defer os.Remove(name)
 	if _, werr := f.Write(data); werr != nil {
 		_ = f.Close()
-		*ev = append(*ev, contract.Evidence{Level: contract.LevelProbe, OK: false, Code: "probe.temp", Detail: "no se pudo escribir temporal"})
+		appendTimedEvidence(ev, contract.Evidence{Level: contract.LevelProbe, OK: false, Code: "probe.temp", Detail: "no se pudo escribir temporal"})
 		return 0, nil
 	}
 	_ = f.Close()
@@ -677,14 +685,14 @@ func (v *validator) l4Bytes(ctx context.Context, data []byte, ev *[]contract.Evi
 // pediría los segmentos por su cuenta y podría alcanzar destinos internos.
 func (v *validator) l4Media(ctx context.Context, ch *contract.Channel, md hls.Media, first []byte, ev *[]contract.Evidence, warns *[]contract.Warning, decodeLow **contract.Warning) (int, int, *contract.Error) {
 	if len(md.Segments) == 0 {
-		*ev = append(*ev, contract.Evidence{Level: contract.LevelProbe, OK: false, Code: "probe.no_input", Detail: "sin segmento para L4"})
+		appendTimedEvidence(ev, contract.Evidence{Level: contract.LevelProbe, OK: false, Code: "probe.no_input", Detail: "sin segmento para L4"})
 		return 0, 0, nil
 	}
 	var buf []byte
 	if md.Init != "" {
 		b, _, _, attempts, err := v.get(ctx, md.Init, ch, v.cfg.Limits.SegmentBytes)
 		if err != nil || len(b) == 0 {
-			*ev = append(*ev, contract.Evidence{Level: contract.LevelProbe, OK: false, Code: "probe.no_input", Detail: "inicialización inaccesible"})
+			appendTimedEvidence(ev, contract.Evidence{Level: contract.LevelProbe, OK: false, Code: "probe.no_input", Detail: "inicialización inaccesible"})
 			return 0, 0, nil
 		}
 		noteSegmentRetry(warns, attempts)
@@ -693,7 +701,7 @@ func (v *validator) l4Media(ctx context.Context, ch *contract.Channel, md hls.Me
 	if len(first) == 0 {
 		b, _, _, attempts, err := v.get(ctx, md.Segments[0].URI, ch, v.cfg.Limits.SegmentBytes)
 		if err != nil || len(b) == 0 {
-			*ev = append(*ev, contract.Evidence{Level: contract.LevelProbe, OK: false, Code: "probe.no_input", Detail: "segmento inaccesible"})
+			appendTimedEvidence(ev, contract.Evidence{Level: contract.LevelProbe, OK: false, Code: "probe.no_input", Detail: "segmento inaccesible"})
 			return 0, 0, nil
 		}
 		noteSegmentRetry(warns, attempts)
@@ -727,14 +735,14 @@ func (v *validator) l4Direct(ctx context.Context, ch *contract.Channel, final st
 	}
 	prefix, _, err := v.getPrefix(ctx, final, ch, prefixLimit)
 	if err != nil {
-		*ev = append(*ev, contract.Evidence{Level: contract.LevelProbe, OK: false, Code: "probe.no_input", Detail: ceCode(err)})
+		appendTimedEvidence(ev, contract.Evidence{Level: contract.LevelProbe, OK: false, Code: "probe.no_input", Detail: ceCode(err)})
 		return 0, nil, false
 	}
 	if len(prefix) < len(head) {
 		prefix = head
 	}
 	if len(prefix) == 0 {
-		*ev = append(*ev, contract.Evidence{Level: contract.LevelProbe, OK: false, Code: "probe.no_input", Detail: "sin bytes para L4"})
+		appendTimedEvidence(ev, contract.Evidence{Level: contract.LevelProbe, OK: false, Code: "probe.no_input", Detail: "sin bytes para L4"})
 		return 0, nil, false
 	}
 	tracks, perr := v.l4Bytes(ctx, prefix, ev, warns, decodeLow)
@@ -967,7 +975,7 @@ func (v *validator) noteDegradedVariants(ctx context.Context, ch *contract.Chann
 func (v *validator) l5Segments(ctx context.Context, ch *contract.Channel, initURI string, segs []hls.Segment, target time.Duration, ev *[]contract.Evidence, warns *[]contract.Warning) bool {
 	run, runStart := continuousRunForL5At(segs)
 	if run == nil {
-		*ev = append(*ev, contract.Evidence{Level: contract.LevelAdvance, OK: false, Code: classify.CodeAdvanceInsuffic})
+		appendTimedEvidence(ev, contract.Evidence{Level: contract.LevelAdvance, OK: false, Code: classify.CodeAdvanceInsuffic})
 		return false
 	}
 	window := v.window(target)
@@ -981,14 +989,14 @@ func (v *validator) l5Segments(ctx context.Context, ch *contract.Channel, initUR
 	for i := 0; i < 2; i++ {
 		b, _, _, attempts, err := v.get(ctx, run[i].URI, ch, v.cfg.Limits.SegmentBytes)
 		if err != nil {
-			*ev = append(*ev, contract.Evidence{Level: contract.LevelAdvance, OK: false, Code: "advance.fetch_failed", Detail: ceCode(err)})
+			appendTimedEvidence(ev, contract.Evidence{Level: contract.LevelAdvance, OK: false, Code: "advance.fetch_failed", Detail: ceCode(err)})
 			return false
 		}
 		noteSegmentRetry(warns, attempts)
 		buf = append(buf, b...)
 	}
 	if len(buf) == 0 {
-		*ev = append(*ev, contract.Evidence{Level: contract.LevelAdvance, OK: false, Code: classify.CodeAdvanceInsuffic})
+		appendTimedEvidence(ev, contract.Evidence{Level: contract.LevelAdvance, OK: false, Code: classify.CodeAdvanceInsuffic})
 		return false
 	}
 	ok = v.l5Bytes(ctx, buf, window, ev, warns)
@@ -1006,7 +1014,7 @@ func (v *validator) fetchInit(ctx context.Context, ch *contract.Channel, initURI
 	}
 	b, _, _, attempts, err := v.get(ctx, initURI, ch, v.cfg.Limits.SegmentBytes)
 	if err != nil {
-		*ev = append(*ev, contract.Evidence{Level: contract.LevelAdvance, OK: false, Code: "advance.fetch_failed", Detail: ceCode(err)})
+		appendTimedEvidence(ev, contract.Evidence{Level: contract.LevelAdvance, OK: false, Code: "advance.fetch_failed", Detail: ceCode(err)})
 		return nil, false
 	}
 	noteSegmentRetry(warns, attempts)
@@ -1019,7 +1027,7 @@ func (v *validator) l5Bytes(ctx context.Context, data []byte, window time.Durati
 	adv, msWarn, err := v.measureBytes(ctx, data, window)
 	*warns = append(*warns, msWarn...)
 	if err != nil {
-		*ev = append(*ev, contract.Evidence{Level: contract.LevelAdvance, OK: false, Code: "advance.measure_failed"})
+		appendTimedEvidence(ev, contract.Evidence{Level: contract.LevelAdvance, OK: false, Code: "advance.measure_failed"})
 		return false
 	}
 	adv.Continuous = false
@@ -1044,7 +1052,7 @@ func (v *validator) measureBytes(ctx context.Context, data []byte, window time.D
 func (v *validator) recordAdvance(adv contract.Advance, window time.Duration, ev *[]contract.Evidence, warns *[]contract.Warning) bool {
 	ok := adv.Satisfies(v.cfg.Validation.AdvanceMinUnits, v.cfg.Validation.AdvanceMinMedia.Std(), window)
 	if ok {
-		*ev = append(*ev, contract.Evidence{Level: contract.LevelAdvance, OK: true, Code: classify.CodeAdvanceOK,
+		appendTimedEvidence(ev, contract.Evidence{Level: contract.LevelAdvance, OK: true, Code: classify.CodeAdvanceOK,
 			Detail: fmt.Sprintf("span=%s unidades=%d", (adv.MediaEnd - adv.MediaStart).Truncate(time.Millisecond), adv.Units)})
 		return true
 	}
@@ -1057,7 +1065,7 @@ func (v *validator) recordAdvance(adv contract.Advance, window time.Duration, ev
 		// advertencia de reproducción, es falta de evidencia concluyente.
 		code = "advance.discontinuity"
 	}
-	*ev = append(*ev, contract.Evidence{Level: contract.LevelAdvance, OK: false, Code: code,
+	appendTimedEvidence(ev, contract.Evidence{Level: contract.LevelAdvance, OK: false, Code: code,
 		Detail: fmt.Sprintf("span=%s unidades=%d gaps=%d", (adv.MediaEnd - adv.MediaStart).Truncate(time.Millisecond), adv.Units, adv.Gaps)})
 	return false
 }
@@ -1082,33 +1090,33 @@ func (v *validator) revalidate(ctx context.Context, ch *contract.Channel, ev *[]
 		switch {
 		case ce != nil && ce.Class == contract.ClassCancelled:
 			// Cancelación externa: no es veredicto del canal ni del recurso.
-			*ev = append(*ev, contract.Evidence{Level: contract.LevelAdvance, OK: false, Code: classify.CodeAdvanceBudget})
+			appendTimedEvidence(ev, contract.Evidence{Level: contract.LevelAdvance, OK: false, Code: classify.CodeAdvanceBudget})
 			return contract.StateIndeterminate
 		case ce != nil && ce.Class == contract.ClassTimeout:
 			// Presupuesto agotado sin evidencia mínima: indeterminate (doc 02 §5).
-			*ev = append(*ev, contract.Evidence{Level: contract.LevelAdvance, OK: false, Code: classify.CodeAdvanceBudget})
+			appendTimedEvidence(ev, contract.Evidence{Level: contract.LevelAdvance, OK: false, Code: classify.CodeAdvanceBudget})
 			return contract.StateIndeterminate
 		case ce != nil && (ce.Class == contract.ClassDNS || ce.Class == contract.ClassConnect || ce.Class == contract.ClassTLS || ce.Class == contract.ClassHTTPStatus):
 			// Fallo del recurso tras una primera ventana buena: unstable.
-			*ev = append(*ev, contract.Evidence{Level: contract.LevelAdvance, OK: false, Code: classify.CodeStabilityFailed})
+			appendTimedEvidence(ev, contract.Evidence{Level: contract.LevelAdvance, OK: false, Code: classify.CodeStabilityFailed})
 			return contract.StateUnstable
 		default:
-			*ev = append(*ev, contract.Evidence{Level: contract.LevelAdvance, OK: false, Code: classify.CodeAdvanceInsuffic})
+			appendTimedEvidence(ev, contract.Evidence{Level: contract.LevelAdvance, OK: false, Code: classify.CodeAdvanceInsuffic})
 			return contract.StateIndeterminate
 		}
 	}
 	if adv.Satisfies(v.cfg.Validation.AdvanceMinUnits, v.cfg.Validation.AdvanceMinMedia.Std(), window) {
-		*ev = append(*ev, contract.Evidence{Level: contract.LevelAdvance, OK: true, Code: "stability.ok"})
+		appendTimedEvidence(ev, contract.Evidence{Level: contract.LevelAdvance, OK: true, Code: "stability.ok"})
 		return state
 	}
 	if adv.Units == 0 {
 		// Sin evidencia mínima por presupuesto: indeterminate, no se conserva el
 		// veredicto anterior (doc 02 §5).
-		*ev = append(*ev, contract.Evidence{Level: contract.LevelAdvance, OK: false, Code: classify.CodeAdvanceBudget})
+		appendTimedEvidence(ev, contract.Evidence{Level: contract.LevelAdvance, OK: false, Code: classify.CodeAdvanceBudget})
 		return contract.StateIndeterminate
 	}
 	// Vio media pero no alcanzó L5 (gaps o ventana corta): fallo del recurso.
-	*ev = append(*ev, contract.Evidence{Level: contract.LevelAdvance, OK: false, Code: classify.CodeStabilityFailed})
+	appendTimedEvidence(ev, contract.Evidence{Level: contract.LevelAdvance, OK: false, Code: classify.CodeStabilityFailed})
 	return contract.StateUnstable
 }
 
@@ -1301,25 +1309,25 @@ func (v *validator) applyRevalidation(ctx context.Context, data []byte, window t
 		return
 	}
 	if adv.Satisfies(v.cfg.Validation.AdvanceMinUnits, v.cfg.Validation.AdvanceMinMedia.Std(), window) {
-		*ev = append(*ev, contract.Evidence{Level: contract.LevelAdvance, OK: true, Code: classify.CodeAdvanceOK,
+		appendTimedEvidence(ev, contract.Evidence{Level: contract.LevelAdvance, OK: true, Code: classify.CodeAdvanceOK,
 			Detail: fmt.Sprintf("stability span=%s unidades=%d", (adv.MediaEnd - adv.MediaStart).Truncate(time.Millisecond), adv.Units)})
 		return
 	}
 	if adv.Units == 0 {
 		// Sin evidencia mínima por presupuesto: indeterminate, no se conserva el
 		// veredicto anterior (doc 02 §5).
-		*ev = append(*ev, contract.Evidence{Level: contract.LevelAdvance, OK: false, Code: classify.CodeAdvanceBudget})
+		appendTimedEvidence(ev, contract.Evidence{Level: contract.LevelAdvance, OK: false, Code: classify.CodeAdvanceBudget})
 		return
 	}
 	v.addStabilityFailed(ev, "advance.discontinuity")
 }
 
 func (v *validator) addStabilityFailed(ev *[]contract.Evidence, detail string) {
-	*ev = append(*ev, contract.Evidence{Level: contract.LevelAdvance, OK: false, Code: classify.CodeStabilityFailed, Detail: detail})
+	appendTimedEvidence(ev, contract.Evidence{Level: contract.LevelAdvance, OK: false, Code: classify.CodeStabilityFailed, Detail: detail})
 }
 
 func (v *validator) addDRM(ev *[]contract.Evidence) {
-	*ev = append(*ev, contract.Evidence{Level: contract.LevelNone, OK: false, Code: classify.CodeDRMDeclared,
+	appendTimedEvidence(ev, contract.Evidence{Level: contract.LevelNone, OK: false, Code: classify.CodeDRMDeclared,
 		Detail: "la segunda lectura declara cifrado de licencia"})
 }
 
@@ -1327,10 +1335,10 @@ func (v *validator) addDRM(ev *[]contract.Evidence) {
 // agotado no son veredicto del recurso; el resto es inestabilidad (doc 02 §5).
 func (v *validator) revResourceFail(ce *contract.Error, ev *[]contract.Evidence) {
 	if ce != nil && (ce.Class == contract.ClassCancelled || ce.Class == contract.ClassTimeout) {
-		*ev = append(*ev, contract.Evidence{Level: contract.LevelAdvance, OK: false, Code: classify.CodeAdvanceBudget})
+		appendTimedEvidence(ev, contract.Evidence{Level: contract.LevelAdvance, OK: false, Code: classify.CodeAdvanceBudget})
 		return
 	}
-	*ev = append(*ev, contract.Evidence{Level: contract.LevelAdvance, OK: false, Code: classify.CodeStabilityFailed, Detail: ceCode(ce)})
+	appendTimedEvidence(ev, contract.Evidence{Level: contract.LevelAdvance, OK: false, Code: classify.CodeStabilityFailed, Detail: ceCode(ce)})
 }
 
 // stripLevel devuelve la evidencia sin las entradas del nivel indicado.

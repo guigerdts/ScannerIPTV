@@ -211,7 +211,43 @@ func (c *Catalog) userTableCount(ctx context.Context) (int, error) {
 	return n, nil
 }
 
+// integrityOK comprueba la base antes y después de cualquier migración
+// (P-MIG-01). Una base corrupta nunca se migra "para ver si funciona".
+func (c *Catalog) integrityOK(ctx context.Context) error {
+	var result string
+	if err := c.db.QueryRowContext(ctx, `PRAGMA integrity_check`).Scan(&result); err != nil {
+		return err
+	}
+	if result != "ok" {
+		return fmt.Errorf("catalog: integrity_check=%q", result)
+	}
+	return nil
+}
+
+// backupBeforeMigration escribe una copia consistente con permisos 0600 antes
+// de tocar el esquema. El nombre incluye la versión de origen para no pisar
+// copias anteriores.
+func (c *Catalog) backupBeforeMigration(ctx context.Context, from int) (string, error) {
+	path := fmt.Sprintf("%s.migration-v%d-%s.backup", c.path, from, formatTime(c.now()))
+	path = strings.ReplaceAll(path, ":", "-")
+	if _, err := c.db.ExecContext(ctx, fmt.Sprintf("VACUUM INTO '%s'", strings.ReplaceAll(path, "'", "''"))); err != nil {
+		return "", fmt.Errorf("catalog: backup before migration: %w", err)
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		return "", fmt.Errorf("catalog: backup permissions: %w", err)
+	}
+	return path, nil
+}
+
 func (c *Catalog) migrate(ctx context.Context, from int) error {
+	if err := c.integrityOK(ctx); err != nil {
+		return fmt.Errorf("catalog: integrity before migration: %w", err)
+	}
+	backup, err := c.backupBeforeMigration(ctx, from)
+	if err != nil {
+		return err
+	}
+	_ = backup // la copia queda disponible para recuperación manual
 	tx, err := c.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("catalog: begin migration: %w", err)
@@ -244,6 +280,9 @@ func (c *Catalog) migrate(ctx context.Context, from int) error {
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("catalog: commit migration: %w", err)
+	}
+	if err := c.integrityOK(ctx); err != nil {
+		return fmt.Errorf("catalog: integrity after migration: %w", err)
 	}
 	return nil
 }
