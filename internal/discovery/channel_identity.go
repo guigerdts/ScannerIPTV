@@ -101,6 +101,18 @@ func loadPersistedChannels(runDir string) ([]ChannelReport, error) {
 	return rep.Channels, nil
 }
 
+// seedEmittedChannels reconstruye las huellas ya entregadas al reanudar una
+// corrida, para no volver a contabilizar ni reenviar un canal preservado antes.
+func seedEmittedChannels(channels []ChannelReport) map[string]string {
+	seen := make(map[string]string, len(channels))
+	for _, c := range channels {
+		if c.State == ChannelStateEmitted && c.Fingerprint != "" {
+			seen[c.Fingerprint] = c.ChannelID
+		}
+	}
+	return seen
+}
+
 func countEmitted(channels []ChannelReport) int {
 	n := 0
 	for _, c := range channels {

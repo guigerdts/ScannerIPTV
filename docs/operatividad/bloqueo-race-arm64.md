@@ -56,7 +56,12 @@ Comando equivalente de la herramienta: la sonda está registrada en
   run 49724028944 (`success` sobre `44561e9`) y run 49759992119 (`success` sobre
   `c6d914c`). La primera corrida (49723293081) falló por dos carreras en código de prueba,
   ya corregidas con `atomic`. La limitación local `android/arm64`/PRoot subsiste y no es
-  bloqueo de producto; la medición de carreras en CI está limpia.
+  bloqueo de producto; esas corridas cubren únicamente esos commits anteriores a v0.4.0.
+- **Candidato v0.4.1 (2026-12-22):** `fix/v0.4.1-watchdog-channels` permanece local sin push
+  y N-04 sigue **PENDING**: no existe ejecución válida de `go test -race` sobre ese candidato
+  exacto. Las pruebas deterministas de watchdog, heartbeat y sincronización añadidas en
+  `internal/jobs/phase041*_test.go` e `internal/discovery/phase041*_test.go` son complementarias
+  y **no sustituyen** al detector de carreras. No se inventa ningún resultado de CI.
 
 ## Alternativas aplicadas (no equivalentes)
 

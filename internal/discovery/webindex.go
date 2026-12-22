@@ -219,23 +219,27 @@ func (w *WebIndex) search(ctx context.Context, q Query, page Page) (ResultPage, 
 	for _, ref := range ext.References {
 		add(ref.URL, ref.Origin, "index_reference")
 	}
-	// Un índice M3U publica entradas de canal, no solo enlaces HTML: sin esto
-	// un catálogo real parecería vacío pese a tener referencias útiles.
-	for _, ch := range ext.Channels {
-		raw := ch.URL
-		if raw == "" {
-			raw = ch.RawURL
-		}
-		add(raw, ch.Name, "index_channel")
-	}
 	observed := w.now().UTC().Format(time.RFC3339)
+	indexFP := contract.Fingerprint(indexURL)
 	evidence := []SourceEvidence{{
 		Provider: w.id, QueryID: queryID, Reference: contract.Redact(indexURL),
-		Fingerprint: contract.Fingerprint(indexURL), ObservedAt: observed,
+		Fingerprint: indexFP, ObservedAt: observed,
 	}}
+	// Defecto B: las entradas M3U son canales completos, no candidatos
+	// genéricos. Conservar el objeto contract.Channel evita degradar el nombre,
+	// los atributos (tvg-id, tvg-name, tvg-logo, group-title), las directivas y
+	// la procedencia al descargar el endpoint HLS como documento.
+	channels := make([]contract.Channel, 0, len(ext.Channels))
+	for _, ch := range ext.Channels {
+		ch.Source = contract.SourceID{
+			Kind: contract.SourceDiscovered, Label: contract.Redact(indexURL), Digest: indexFP,
+		}
+		channels = append(channels, ch)
+	}
 	out := ResultPage{
-		Candidates: cands, Partial: ext.Truncated, SourceEvidence: evidence,
-		Quota: QuotaState{},
+		Candidates: cands, Channels: channels, Partial: ext.Truncated,
+		SourceEvidence: evidence, Quota: QuotaState{},
+		indexSourceURL: indexURL, indexSourceKind: ext.Kind.String(),
 	}
 	moreIndexes := w.searchTpl != "" && strings.Contains(w.searchTpl, "{page}") ||
 		w.searchTpl == "" && n < len(indexes)

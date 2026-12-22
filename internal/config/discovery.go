@@ -31,35 +31,40 @@ type DiscoveryBackoff struct {
 // en su propio directorio, fuere del journal del validador, 05 §6). No existen
 // `discovery.respect_robots` ni `export.policy` (08 §1.4).
 type Discovery struct {
-	Providers               []string         `json:"providers"`
-	Seeds                   []string         `json:"seeds"`
-	StateDir                string           `json:"state_dir"`
-	MaxCandidates           int              `json:"max_candidates"`
-	PageSize                int              `json:"page_size,omitempty"`
-	MaxDepth                int              `json:"max_depth"`
-	MaxDocuments            int              `json:"max_documents"`
-	MaxDocumentsPerProvider int              `json:"max_documents_per_provider"`
-	MaxDocumentsPerDomain   int              `json:"max_documents_per_domain"`
-	MaxHosts                int              `json:"max_hosts"`
-	MaxPages                int              `json:"max_pages,omitempty"`
-	MaxRepositories         int              `json:"max_repositories"`
-	MaxRepositoryFiles      int              `json:"max_repository_files"`
-	MaxChannels             int              `json:"max_channels"`
-	Concurrency             int              `json:"concurrency"`
-	PerHost                 int              `json:"per_host"`
-	RequestTimeout          Duration         `json:"request_timeout"`
-	ProviderTimeout         Duration         `json:"provider_timeout"`
-	RunTimeout              Duration         `json:"run_timeout"`
-	MaxDocumentBytes        int64            `json:"max_document_bytes"`
-	MaxWireBytes            int64            `json:"max_wire_bytes"`
-	MaxParserNodes          int              `json:"max_parser_nodes"`
-	MaxReferences           int              `json:"max_references"`
-	MaxRedirects            int              `json:"max_redirects"`
-	RetryMaxAttempts        int              `json:"retry_max_attempts"`
-	RetryBackoff            DiscoveryBackoff `json:"retry_backoff"`
-	RobotsCacheTTL          Duration         `json:"robots_cache_ttl"`
-	AllowedSchemes          []string         `json:"allowed_schemes"`
-	AllowedContentTypes     []string         `json:"allowed_content_types"`
+	Providers               []string `json:"providers"`
+	Seeds                   []string `json:"seeds"`
+	StateDir                string   `json:"state_dir"`
+	MaxCandidates           int      `json:"max_candidates"`
+	PageSize                int      `json:"page_size,omitempty"`
+	MaxDepth                int      `json:"max_depth"`
+	MaxDocuments            int      `json:"max_documents"`
+	MaxDocumentsPerProvider int      `json:"max_documents_per_provider"`
+	MaxDocumentsPerDomain   int      `json:"max_documents_per_domain"`
+	MaxHosts                int      `json:"max_hosts"`
+	MaxPages                int      `json:"max_pages,omitempty"`
+	MaxRepositories         int      `json:"max_repositories"`
+	MaxRepositoryFiles      int      `json:"max_repository_files"`
+	MaxChannels             int      `json:"max_channels"`
+	Concurrency             int      `json:"concurrency"`
+	PerHost                 int      `json:"per_host"`
+	RequestTimeout          Duration `json:"request_timeout"`
+	// StallTimeout es la inactividad máxima permitida entre latidos de una
+	// operación, distinta del timeout de una solicitud individual (Defecto A).
+	// Cero usa el default de 30s; si se especifica, debe ser >= 20ms para que
+	// el latido derivado (stall_timeout/4) no sature el scheduler ni supere stall.
+	StallTimeout        Duration         `json:"stall_timeout,omitempty"`
+	ProviderTimeout     Duration         `json:"provider_timeout"`
+	RunTimeout          Duration         `json:"run_timeout"`
+	MaxDocumentBytes    int64            `json:"max_document_bytes"`
+	MaxWireBytes        int64            `json:"max_wire_bytes"`
+	MaxParserNodes      int              `json:"max_parser_nodes"`
+	MaxReferences       int              `json:"max_references"`
+	MaxRedirects        int              `json:"max_redirects"`
+	RetryMaxAttempts    int              `json:"retry_max_attempts"`
+	RetryBackoff        DiscoveryBackoff `json:"retry_backoff"`
+	RobotsCacheTTL      Duration         `json:"robots_cache_ttl"`
+	AllowedSchemes      []string         `json:"allowed_schemes"`
+	AllowedContentTypes []string         `json:"allowed_content_types"`
 	// WebIndexes son índices públicos declarados (directorios, catálogos, blogs,
 	// páginas y foros). Sin entradas el proveedor webindex queda inactivo.
 	WebIndexes []string `json:"web_indexes,omitempty"`
@@ -104,6 +109,7 @@ func defaultDiscovery() Discovery {
 		Concurrency:             8,
 		PerHost:                 2,
 		RequestTimeout:          Duration(10 * time.Second),
+		StallTimeout:            Duration(30 * time.Second),
 		ProviderTimeout:         Duration(300 * time.Second),
 		RunTimeout:              Duration(30 * time.Minute),
 		MaxDocumentBytes:        10485760,
@@ -148,6 +154,10 @@ func (d Discovery) validate() error {
 	}
 	if d.MaxCandidates < 1 || d.MaxCandidates > 1_000_000 {
 		return fail("max_candidates", d.MaxCandidates, "rango 1–1000000")
+	}
+	if d.StallTimeout < 0 || d.StallTimeout > Duration(5*time.Minute) ||
+		(d.StallTimeout > 0 && d.StallTimeout < Duration(20*time.Millisecond)) {
+		return fail("stall_timeout", d.StallTimeout, "0 (default 30s) o rango 20ms–5m")
 	}
 	if d.PageSize < 0 || d.PageSize > 100 {
 		return fail("page_size", d.PageSize, "rango 0–100")

@@ -39,7 +39,11 @@ const (
 // CrawlerOptions configura el crawler. Los defaults no son mediciones: son las
 // propuestas ratificadas de 03 §3.
 type CrawlerOptions struct {
-	Fetcher   *transport.Fetcher
+	Fetcher *transport.Fetcher
+	// Heartbeat es el intervalo entre latidos durante una operación de fetch
+	// larga (robots, reintentos, backoff, lectura). Debe ser menor que el
+	// StallTimeout del watchdog (Defecto A).
+	Heartbeat time.Duration
 	UserAgent string
 	// AllowedContentTypes es la allowlist efectiva de la corrida (N-02). Vacía
 	// significa la lista cerrada documentada; un subconjunto restringe el fetch.
@@ -125,6 +129,9 @@ func NewCrawler(opt CrawlerOptions) *Crawler {
 	if opt.RetryJitter < 0 {
 		opt.RetryJitter = DefaultRetryJitter
 	}
+	if opt.Heartbeat <= 0 {
+		opt.Heartbeat = 200 * time.Millisecond
+	}
 	if opt.Clock == nil {
 		opt.Clock = time.Now
 	}
@@ -158,7 +165,38 @@ func NewCrawler(opt CrawlerOptions) *Crawler {
 
 // Fetch aplica la máquina G a un candidato y devuelve el documento acotado o el
 // motivo del rechazo. Es determinista para la misma entrada y el mismo seed.
-func (c *Crawler) Fetch(ctx context.Context, cand Candidate) CrawlResult {
+// Los latidos periódicos informan de actividad legítima (robots, reintentos,
+// backoff y lectura) para que el watchdog no confunda una operación larga con
+// un estancamiento real (Defecto A).
+func (c *Crawler) Fetch(ctx context.Context, cand Candidate, progress ...func()) CrawlResult {
+	beat := func() {
+		for _, fn := range progress {
+			if fn != nil {
+				fn()
+			}
+		}
+	}
+	beat()
+	if len(progress) > 0 {
+		stop := make(chan struct{})
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			t := time.NewTicker(c.opt.Heartbeat)
+			defer t.Stop()
+			for {
+				select {
+				case <-t.C:
+					beat()
+				case <-stop:
+					return
+				}
+			}
+		}()
+		// Sincronización completa: ningún latido puede ocurrir después de
+		// terminar Fetch, evitando interferir con el watchdog al completar.
+		defer func() { close(stop); <-done }()
+	}
 	res := CrawlResult{URL: cand.URL}
 
 	canonical, ce := CanonicalKey(cand.URL)

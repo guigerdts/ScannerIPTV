@@ -58,6 +58,7 @@ type RunSettings struct {
 	ConnectTimeout   time.Duration
 	TLSTimeout       time.Duration
 	RequestTimeout   time.Duration
+	StallTimeout     time.Duration
 	ProviderTimeout  time.Duration
 	RunTimeout       time.Duration
 	MaxDocumentBytes int64
@@ -515,6 +516,7 @@ func Run(ctx context.Context, opt RunOptions) (RunReport, error) {
 			MaxWireBytes:        opt.Settings.MaxWireBytes,
 			MaxDocumentBytes:    opt.Settings.MaxDocumentBytes,
 			RobotsTTL:           opt.Settings.RobotsCacheTTL,
+			Heartbeat:           heartbeatFor(opt.Settings.StallTimeout),
 			RetryAttempts:       opt.Settings.RetryMaxAttempts,
 			RetryBase:           opt.Settings.Backoff.Base,
 			RetryFactor:         opt.Settings.Backoff.Factor,
@@ -533,28 +535,31 @@ func Run(ctx context.Context, opt RunOptions) (RunReport, error) {
 	events.Emit("run_started", runID, map[string]any{"digest": digest})
 
 	state := &runState{
-		opt:           opt,
-		rep:           &rep,
-		now:           now,
-		crawler:       crawler,
-		frontier:      frontier,
-		prov:          provStore,
-		events:        events,
-		pagination:    statePagination,
-		runDir:        runDir,
-		seed:          retrySeed,
-		channels:      countEmitted(rep.Channels),
-		channelReg:    newChannelRegistry(rep.Channels),
-		seenCand:      map[string]struct{}{},
-		queued:        map[string]struct{}{},
-		hosts:         map[string]struct{}{},
-		perHost:       map[string]int{},
-		perProv:       map[ProviderID]int{},
-		candProv:      map[ProviderID]int{},
-		nodeByFP:      map[string]string{},
-		limitDetail:   map[Reason]int{},
-		limitOverflow: map[Reason]int{},
-		settled:       map[string]struct{}{},
+		opt:             opt,
+		rep:             &rep,
+		now:             now,
+		crawler:         crawler,
+		frontier:        frontier,
+		prov:            provStore,
+		events:          events,
+		pagination:      statePagination,
+		runDir:          runDir,
+		seed:            retrySeed,
+		channels:        countEmitted(rep.Channels),
+		channelReg:      newChannelRegistry(rep.Channels),
+		seenCand:        map[string]struct{}{},
+		queued:          map[string]struct{}{},
+		hosts:           map[string]struct{}{},
+		perHost:         map[string]int{},
+		perProv:         map[ProviderID]int{},
+		candProv:        map[ProviderID]int{},
+		emittedChFP:     seedEmittedChannels(rep.Channels),
+		indexSourceIdx:  seedIndexSources(rep.Sources),
+		indexSourceNode: map[string]string{},
+		nodeByFP:        map[string]string{},
+		limitDetail:     map[Reason]int{},
+		limitOverflow:   map[Reason]int{},
+		settled:         map[string]struct{}{},
 	}
 
 	state.restoreCounters(stateCounters)
@@ -680,6 +685,10 @@ func Run(ctx context.Context, opt RunOptions) (RunReport, error) {
 					rep.Providers = append(rep.Providers, finishProvider(pr, providerFailed))
 					return finishRun(state, rep, err)
 				}
+				// Defecto B: los canales del índice conservan su objeto completo
+				// y se entregan a la validación L0–L5 sin degradarse.
+				state.emitIndexChannels(res.Channels, p.ID(), q.ID, res.SourceEvidence,
+					res.indexSourceURL, res.indexSourceKind)
 				tokenHash := ""
 				if res.Next != nil {
 					sum := sha256.Sum256([]byte(cursorKey(p.ID(), q.ID, *res.Next)))
@@ -785,6 +794,10 @@ func finishProvider(pr ProviderReport, failed bool) ProviderReport {
 func finalizeReport(state *runState, rep RunReport) RunReport {
 	state.flushTruncationSummaries()
 	rep.Totals = totalsOf(rep)
+	// Los canales extraídos directamente de un índice M3U no pasan por
+	// rep.Documents: se contabilizan aquí para que ChannelsExtracted vs Channels
+	// siga exponiendo el trabajo acotado sin desaparecer del informe.
+	rep.Totals.ChannelsExtracted += state.indexExtracted
 	rep.BudgetPhases = budgetPhasesOf(state, rep)
 	rep.Reasons = reasonsOf(state, rep)
 	if err := state.saveRunCounters(); err != nil && state.events != nil {
@@ -971,6 +984,18 @@ func reasonsOf(state *runState, rep RunReport) map[string]int {
 	return reasons
 }
 
+// seedIndexSources sitúa en rep.Sources las fuentes de índice ya registradas al
+// reanudar, evitando duplicar un SourceReport para el mismo índice redactado.
+func seedIndexSources(sources []SourceReport) map[string]int {
+	idx := make(map[string]int, len(sources))
+	for i, s := range sources {
+		if s.URL != "" {
+			idx[s.URL] = i
+		}
+	}
+	return idx
+}
+
 func countChannels(sources []SourceReport) int {
 	n := 0
 	for _, s := range sources {
@@ -1044,37 +1069,41 @@ type queueItem struct {
 }
 
 type runState struct {
-	opt           RunOptions
-	rep           *RunReport
-	now           func() time.Time
-	crawler       *Crawler
-	frontier      *Frontier
-	prov          *ProvenanceStore
-	events        *DiscoveryEvents
-	pagination    map[string]PageProgress
-	runDir        string
-	seed          int64
-	seenCand      map[string]struct{}
-	queued        map[string]struct{}
-	queue         []queueItem
-	seenDoc       int
-	hosts         map[string]struct{}
-	perHost       map[string]int
-	perProv       map[ProviderID]int
-	candProv      map[ProviderID]int
-	nodeByFP      map[string]string
-	rootNode      string
-	seq           int
-	channels      int
-	channelReg    *channelRegistry
-	active        int64
-	maxActive     int64
-	activeSum     int64
-	activeSamples int64
-	repos         int
-	budget        bool
-	limitDetail   map[Reason]int
-	limitOverflow map[Reason]int
+	opt             RunOptions
+	rep             *RunReport
+	now             func() time.Time
+	crawler         *Crawler
+	frontier        *Frontier
+	prov            *ProvenanceStore
+	events          *DiscoveryEvents
+	pagination      map[string]PageProgress
+	runDir          string
+	seed            int64
+	seenCand        map[string]struct{}
+	queued          map[string]struct{}
+	queue           []queueItem
+	seenDoc         int
+	hosts           map[string]struct{}
+	perHost         map[string]int
+	perProv         map[ProviderID]int
+	candProv        map[ProviderID]int
+	emittedChFP     map[string]string
+	indexSourceIdx  map[string]int    // URL redactada del índice → índice en rep.Sources
+	indexSourceNode map[string]string // URL redactada del índice → nodo SubjectSource
+	indexExtracted  int               // objetos de canal extraídos de índices M3U
+	nodeByFP        map[string]string
+	rootNode        string
+	seq             int
+	channels        int
+	channelReg      *channelRegistry
+	active          int64
+	maxActive       int64
+	activeSum       int64
+	activeSamples   int64
+	repos           int
+	budget          bool
+	limitDetail     map[Reason]int
+	limitOverflow   map[Reason]int
 	// settled guarda las huellas canónicas ya resueltas (seguidas o rechazadas) y
 	// las truncadas, para que un mismo sujeto no se cuente dos veces ni se
 	// sobrescriba un desenlace previo al registrar un truncamiento.
@@ -1536,9 +1565,11 @@ func (s *runState) drain(ctx context.Context) error {
 		if perHost <= 0 {
 			perHost = 1
 		}
-		stall := s.opt.Settings.RequestTimeout
+		// Defecto A: el watchdog mide inactividad entre latidos, no el timeout
+		// de una solicitud individual (RequestTimeout).
+		stall := s.opt.Settings.StallTimeout
 		if stall <= 0 {
-			stall = 15 * time.Second
+			stall = 30 * time.Second
 		}
 		exec := jobs.New(jobs.Options{Workers: workers, PerHost: perHost, StallTimeout: stall})
 		results := make([]CrawlResult, len(batch))
@@ -1556,7 +1587,7 @@ func (s *runState) drain(ctx context.Context) error {
 				}
 				res := s.crawler.Fetch(wctx, Candidate{
 					URL: batch[i].canonical, Provider: batch[i].provider, QueryID: batch[i].query,
-				})
+				}, progress)
 				atomic.AddInt64(&s.activeSum, cur)
 				atomic.AddInt64(&s.activeSamples, 1)
 				atomic.AddInt64(&s.active, -1)
@@ -1582,6 +1613,25 @@ func (s *runState) drain(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// heartbeatFor deriva el intervalo de latido del watchdog como una fracción del
+// timeout efectivo, siempre estrictamente menor que stall (incluso para valores
+// pequeños) y acotado a 200 ms para no saturar el scheduler en corridas largas.
+// La validación de configuración fija un mínimo de 20 ms para stall_timeout, de
+// modo que el latido nunca baja de 5 ms en producción.
+func heartbeatFor(stall time.Duration) time.Duration {
+	if stall <= 0 {
+		stall = 30 * time.Second
+	}
+	h := stall / 4
+	if h > 200*time.Millisecond {
+		h = 200 * time.Millisecond
+	}
+	if h <= 0 {
+		h = time.Nanosecond
+	}
+	return h
 }
 
 func hostOfCanonical(raw string) string {
@@ -1754,6 +1804,153 @@ func (s *runState) consumeDocument(item queueItem, res CrawlResult) error {
 	return err
 }
 
+// emitIndexChannels incorpora al pipeline los canales completos extraídos de un
+// índice/catálogo M3U sin degradarlos a candidatos ni a referencias genéricas.
+// El índice sigue el mismo ciclo de vida de fuente que emitSource: un objeto
+// SourceReport por índice distinto (con el número de canales entregados), un nodo
+// SubjectSource en la procedencia y una sola entrega a OnSource con los canales
+// aceptados. Conserva metadatos, directivas y la arista index_m3u → channel, y
+// evita duplicados por huella sin perder el motivo del primer hallazgo (Defecto B).
+func (s *runState) emitIndexChannels(chans []contract.Channel, provider ProviderID, query QueryID,
+	evidence []SourceEvidence, indexURL, sourceKind string) {
+	if len(chans) == 0 {
+		return
+	}
+	s.indexExtracted += len(chans)
+	indexFP := ""
+	redactedIndex := ""
+	if len(evidence) > 0 {
+		indexFP = evidence[0].Fingerprint
+		redactedIndex = evidence[0].Reference
+	}
+	if indexURL != "" {
+		if indexFP == "" {
+			indexFP = contract.Fingerprint(indexURL)
+		}
+		redactedIndex = contract.Redact(indexURL)
+	}
+	if redactedIndex == "" || indexFP == "" {
+		return
+	}
+	extractionID := "ext-" + indexFP
+	queryNode := s.nodeByFP["query:"+string(query)]
+	extractionNode := s.provNode(extractionID, SubjectExtraction, indexFP, queryNode,
+		provider, query, 0, "", VerdictFollowed, "", map[string]string{"origin": "index_m3u"})
+	s.provEdge(queryNode, indexFP, "provider.query_index")
+
+	accepted := make([]contract.Channel, 0, len(chans))
+	sourceNode := s.indexSourceNode[redactedIndex]
+	maxChannels := s.opt.Settings.MaxChannels
+	for i, ch := range chans {
+		ref := ch.URL
+		if ref == "" {
+			ref = ch.RawURL
+		}
+		if ref == "" {
+			continue
+		}
+		fp := contract.Fingerprint(ref)
+		group, _ := ch.Attr("group-title")
+		if _, dup := s.emittedChFP[fp]; dup {
+			// Endpoint repetido: se conserva el motivo sin perder el primero.
+			s.channelReg.duplicate++
+			record := ChannelReport{
+				ExtractionID: extractionID, Fingerprint: fp, RawURL: contract.Redact(ref),
+				Name: ch.Name, Group: group, State: ChannelStateDiscarded, Reason: "channel_duplicate",
+				Provider: provider, QueryID: query, DocumentID: indexFP,
+			}
+			record.ChannelID = discardedID(s.rep.RunID, record, len(s.rep.Channels))
+			s.rep.Channels = append(s.rep.Channels, record)
+			s.events.Emit("channel", record.ChannelID, map[string]any{
+				"url": record.RawURL, "state": record.State, "reason": record.Reason,
+				"extraction": extractionID, "origin": "index_m3u",
+			})
+			continue
+		}
+		state := ChannelStateEmitted
+		reason := ""
+		if maxChannels > 0 && s.channels >= maxChannels {
+			state, reason = ChannelStateLimited, ReasonChannelLimit
+		}
+		record := ChannelReport{
+			ExtractionID: extractionID,
+			Fingerprint:  fp,
+			RawURL:       contract.Redact(ref),
+			Name:         ch.Name,
+			Group:        group,
+			State:        state,
+			Reason:       reason,
+			Provider:     provider,
+			QueryID:      query,
+			DocumentID:   indexFP,
+		}
+		id, fresh := s.channelReg.assign(s.rep.RunID, record, i)
+		record.ChannelID = id
+		if !fresh {
+			record.State, record.Reason = ChannelStateDiscarded, "channel_duplicate"
+		}
+		s.rep.Channels = append(s.rep.Channels, record)
+		s.emittedChFP[fp] = record.ChannelID
+		if record.State == ChannelStateEmitted {
+			// Un SourceReport por índice distinto, con un canal por cada entrega
+			// efectiva; nunca se duplica el objeto aunque el índice reaparezca.
+			if idx, ok := s.indexSourceIdx[redactedIndex]; ok {
+				s.rep.Sources[idx].Channels++
+			} else {
+				s.indexSourceIdx[redactedIndex] = len(s.rep.Sources)
+				s.rep.Sources = append(s.rep.Sources, SourceReport{
+					URL: redactedIndex, Kind: sourceKind, Channels: 1,
+				})
+			}
+			if sourceNode == "" {
+				// Nodo SubjectSource bajo la extracción, igual que emitSource hace
+				// para un documento; la URL exacta solo vive en memoria (D6).
+				s.seq++
+				ev := map[string]string{"origin": "index_m3u"}
+				if sourceKind != "" {
+					ev["source_kind"] = sourceKind
+				}
+				if provider != "" {
+					ev["source_provider"] = string(provider)
+				}
+				if query != "" {
+					ev["source_query"] = string(query)
+				}
+				sourceNode = s.provNode(fmt.Sprintf("src-%d", s.seq), SubjectSource, indexFP,
+					extractionNode, provider, query, 0, indexURL, VerdictKept, "", ev)
+				s.indexSourceNode[redactedIndex] = sourceNode
+				s.provEdge(extractionNode, indexURL, "source.extracted")
+			}
+		}
+		parent := sourceNode
+		if parent == "" {
+			parent = extractionNode
+		}
+		channelNode := s.provNode("chan-"+record.ChannelID, SubjectChannel, fp, parent,
+			provider, query, 0, ref, VerdictFollowed, "",
+			map[string]string{"state": record.State, "reason": record.Reason, "name": record.Name})
+		s.provEdge(parent, ref, "m3u.entry")
+		s.events.Emit("channel", record.ChannelID, map[string]any{
+			"url": record.RawURL, "state": record.State, "reason": record.Reason,
+			"extraction": extractionID, "provenance": channelNode, "origin": "index_m3u",
+		})
+		if record.State == ChannelStateEmitted {
+			s.channels++
+			accepted = append(accepted, chans[i])
+		}
+	}
+	if len(accepted) == 0 {
+		return
+	}
+	src := DiscoveredSource{
+		SourceID: indexFP, RawURL: indexURL, Label: redactedIndex,
+		RunID: s.rep.RunID, Depth: 0, ProviderID: string(provider), QueryID: string(query),
+	}
+	if s.opt.OnSource != nil {
+		s.opt.OnSource(src, accepted)
+	}
+}
+
 // emitSource asigna la identidad de fuente descubierta a cada canal y lo entrega al
 // integrador. La URL completa solo vive en memoria.
 func (s *runState) emitSource(item queueItem, doc *Document, ext ExtractionResult) {
@@ -1791,6 +1988,26 @@ func (s *runState) emitSource(item queueItem, doc *Document, ext ExtractionResul
 		if i >= emitted {
 			state, reason = ChannelStateLimited, ReasonChannelLimit
 		}
+		fp := contract.Fingerprint(ref)
+		if _, dup := s.emittedChFP[fp]; dup {
+			// El canal ya fue preservado desde el índice o una ocurrencia anterior:
+			// se registra como `discarded` con motivo, sin reenviarlo al validador.
+			s.channelReg.duplicate++
+			group, _ := ch.Attr("group-title")
+			record := ChannelReport{
+				ExtractionID: extractionID, Fingerprint: fp, RawURL: contract.Redact(ref),
+				Name: ch.Name, Group: group, State: ChannelStateDiscarded, Reason: "channel_duplicate",
+				Provider: item.provider, QueryID: item.query, DocumentID: doc.SHA256,
+			}
+			record.ChannelID = discardedID(s.rep.RunID, record, i)
+			s.rep.Channels = append(s.rep.Channels, record)
+			s.events.Emit("channel", record.ChannelID, map[string]any{
+				"url": record.RawURL, "state": record.State, "reason": record.Reason,
+				"extraction": record.ExtractionID,
+			})
+			continue
+		}
+		s.emittedChFP[fp] = "" // se completa con el ID al registrar
 		group, _ := ch.Attr("group-title")
 		record := ChannelReport{
 			ExtractionID: extractionID,
@@ -1814,6 +2031,7 @@ func (s *runState) emitSource(item queueItem, doc *Document, ext ExtractionResul
 			record.Reason = "channel_duplicate"
 		}
 		s.rep.Channels = append(s.rep.Channels, record)
+		s.emittedChFP[fp] = record.ChannelID
 		channelNode := s.provNode("chan-"+record.ChannelID, SubjectChannel, contract.Fingerprint(ref),
 			extractionID, item.provider, item.query, item.depth, ref, VerdictFollowed, "",
 			map[string]string{"state": record.State, "reason": record.Reason})

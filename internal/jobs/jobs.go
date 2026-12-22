@@ -125,7 +125,7 @@ func runOne[T any](parent context.Context, stall time.Duration, i int, work Work
 
 	progress := make(chan struct{}, 1)
 	stopped := make(chan struct{})
-	var stalled bool
+	var stalled, done bool
 	var mu sync.Mutex
 
 	go func() {
@@ -135,7 +135,9 @@ func runOne[T any](parent context.Context, stall time.Duration, i int, work Work
 			select {
 			case <-t.C:
 				mu.Lock()
-				stalled = true
+				if !done {
+					stalled = true
+				}
 				mu.Unlock()
 				cancel()
 				return
@@ -161,10 +163,15 @@ func runOne[T any](parent context.Context, stall time.Duration, i int, work Work
 		default:
 		}
 	})
-	close(stopped)
+	// La finalización y el vencimiento del watchdog se sincronizan bajo mu:
+	// si work terminó correctamente, el éxito prevalece sobre un timer que
+	// venció en la misma ventana; un error tras el timeout conserva el valor
+	// parcial y reporta la causa real del estancamiento.
 	mu.Lock()
-	wasStalled := stalled
+	done = true
+	wasStalled := stalled && err != nil
 	mu.Unlock()
+	close(stopped)
 	if wasStalled {
 		// El watchdog canceló la tarea por estancamiento: la causa es un timeout
 		// reintentable, pero el valor parcial que work alcanzó a producir (evidencia,

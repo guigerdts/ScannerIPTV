@@ -37,6 +37,7 @@ func TestDiscoveryDefaults(t *testing.T) {
 		{"concurrency", d.Concurrency, 8},
 		{"per_host", d.PerHost, 2},
 		{"request_timeout", d.RequestTimeout.Std(), 10 * time.Second},
+		{"stall_timeout", d.StallTimeout.Std(), 30 * time.Second},
 		{"provider_timeout", d.ProviderTimeout.Std(), 300 * time.Second},
 		{"run_timeout", d.RunTimeout.Std(), 30 * time.Minute},
 		{"max_document_bytes", d.MaxDocumentBytes, int64(10485760)},
@@ -107,6 +108,9 @@ func TestDiscoveryValidates(t *testing.T) {
 		{"concurrency", func(d *Discovery) { d.Concurrency = 0 }, "discovery.concurrency"},
 		{"per_host", func(d *Discovery) { d.PerHost = 9 }, "discovery.per_host"},
 		{"request_timeout", func(d *Discovery) { d.RequestTimeout = 0 }, "discovery.request_timeout"},
+		{"stall_timeout negativo", func(d *Discovery) { d.StallTimeout = Duration(-time.Second) }, "discovery.stall_timeout"},
+		{"stall_timeout demasiado corto", func(d *Discovery) { d.StallTimeout = Duration(19 * time.Millisecond) }, "discovery.stall_timeout"},
+		{"stall_timeout excesivo", func(d *Discovery) { d.StallTimeout = Duration(6 * time.Minute) }, "discovery.stall_timeout"},
 		{"provider_timeout", func(d *Discovery) { d.ProviderTimeout = 0 }, "discovery.provider_timeout"},
 		{"run_timeout", func(d *Discovery) { d.RunTimeout = 0 }, "discovery.run_timeout"},
 		{"max_document_bytes", func(d *Discovery) { d.MaxDocumentBytes = 0 }, "discovery.max_document_bytes"},
@@ -144,6 +148,7 @@ func TestDiscoveryAllowsRestrictedSubsets(t *testing.T) {
 	c := Default()
 	c.Discovery.AllowedSchemes = []string{"https"}
 	c.Discovery.AllowedContentTypes = []string{"text/plain", "application/vnd.apple.mpegurl"}
+	c.Discovery.StallTimeout = Duration(20 * time.Millisecond)
 	if err := c.Validate(); err != nil {
 		t.Fatalf("un subconjunto restrictivo es válido: %v", err)
 	}

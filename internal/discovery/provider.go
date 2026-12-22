@@ -73,12 +73,21 @@ type SourceEvidence struct {
 // ResultPage es una página de candidatos en orden estable. Next es el cursor
 // real devuelto por el proveedor; StopReason nombra por qué se detuvo la página.
 type ResultPage struct {
-	Candidates     []Candidate
-	Next           *Page
-	Partial        bool
-	Quota          QuotaState
-	SourceEvidence []SourceEvidence
-	StopReason     string
+	Candidates []Candidate
+	// Channels son objetos de canal ya extraídos de un índice/catálogo M3U,
+	// con nombre, atributos, directivas, metadatos y procedencia. No se
+	// degradan a referencias genéricas ni se vuelven a crawlear como documentos.
+	Channels []contract.Channel
+	// indexSourceURL e indexSourceKind transportan dentro del motor la URL exacta
+	// y el tipo detectado del índice del que salieron Channels. Nunca se serializan:
+	// el informe y la procedencia solo conservan forma redactada y huella (D6).
+	indexSourceURL  string
+	indexSourceKind string
+	Next            *Page
+	Partial         bool
+	Quota           QuotaState
+	SourceEvidence  []SourceEvidence
+	StopReason      string
 }
 
 // Provider es obligatorio para todo proveedor; las capacidades son opcionales.

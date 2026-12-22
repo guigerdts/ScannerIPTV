@@ -20,6 +20,7 @@ type ProviderSettings struct {
 	// DNSTimeout, ConnectTimeout y TLSTimeout son las fases de red, provenientes de
 	// `transport.*`. Cero significa "usa RequestTimeout" (solo construcción directa
 	// en pruebas: el CLI siempre las configura).
+	AllowLoopback  bool // solo desde transport.allow_loopback (pruebas/entorno controlado)
 	DNSTimeout     time.Duration
 	ConnectTimeout time.Duration
 	TLSTimeout     time.Duration
@@ -55,12 +56,13 @@ func providerTransportSettings(s ProviderSettings, userAgent string) transport.S
 		return d
 	}
 	return transport.Settings{
-		DNS:          phase(s.DNSTimeout),
-		Connect:      phase(s.ConnectTimeout),
-		TLS:          phase(s.TLSTimeout),
-		Read:         read,
-		MaxRedirects: s.MaxRedirects,
-		UserAgent:    userAgent,
+		AllowLoopback: s.AllowLoopback,
+		DNS:           phase(s.DNSTimeout),
+		Connect:       phase(s.ConnectTimeout),
+		TLS:           phase(s.TLSTimeout),
+		Read:          read,
+		MaxRedirects:  s.MaxRedirects,
+		UserAgent:     userAgent,
 	}
 }
 

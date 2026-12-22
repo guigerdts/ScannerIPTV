@@ -360,7 +360,11 @@ y la suite completa como controles alternativos. No hubo commits, tags ni push.
 | T9.2 | CERRADA | `TestExitCodeMatrix`: matriz única de cinco condiciones aplicada desde los comandos. |
 | DEF-05, DEF-08, DEF-09, DEF-10, N-07, N-10 | CLOSED_VERIFIED | Ayuda y documentación derivadas del contrato; códigos de salida uniformes. |
 | N-08 | CLOSED_VERIFIED | `TestFrontierCompactIsProductive`: `Compact` invocado desde `iptvscan frontier compact`, con snapshot previo y tareas conservadas. |
-| N-04 | PENDING_CONFIRMATION | Existe `.github/workflows/race.yml` en `ubuntu-latest` con `CGO_ENABLED=1 go test -race ./...`, pero el branch candidato no está publicado y no se autorizó push; no hay ejecución CI válida del candidato. El toolchain local es android/arm64 y `-race` no es soportado. |
+| N-04 | PENDING_CONFIRMATION | Existe `.github/workflows/race.yml` en `ubuntu-latest` con `CGO_ENABLED=1 go test -race ./...`, pero la rama candidata `fix/v0.4.1-watchdog-channels` no está publicada y no se autorizó push; no hay ejecución CI válida de ese candidato exacto. El toolchain local es android/arm64 y `-race` no es soportado. |
 
-Candidato v0.4.0: fases 1–9 implementadas y auditadas; **no liberable** mientras N-04 carezca de evidencia CI válida.
-No se creó el tag v0.4.0 ni se hicieron commits o push.
+Estado de publicación: `v0.4.0` existe como tag anotado y fue publicado en Git (`e420c283…`), con N-04
+`PENDING_CONFIRMATION — DIFERIDO` aceptado como no bloqueante (`RISK_REGISTER.md`). La rama
+`fix/v0.4.1-watchdog-channels` es un candidato local sin commit, tag ni push; N-04 sigue PENDING porque no
+existe ejecución válida de `go test -race` sobre ese candidato exacto (toolchain `android/arm64` y VMA de
+39 bits bajo Android/PRoot frente a los 48 bits que exige ThreadSanitizer). Las pruebas convencionales no
+sustituyen al detector de carreras y no se inventa ningún resultado de CI.

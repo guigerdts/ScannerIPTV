@@ -39,6 +39,7 @@ func runDiscover(args []string, stdin io.Reader, stderr io.Writer) int {
 func providerSettingsFrom(cfg config.Config) discovery.ProviderSettings {
 	d, t := cfg.Discovery, cfg.Transport
 	return discovery.ProviderSettings{
+		AllowLoopback:    t.AllowLoopback,
 		DNSTimeout:       t.DNSTimeout.Std(),
 		ConnectTimeout:   t.ConnectTimeout.Std(),
 		TLSTimeout:       t.TLSTimeout.Std(),
@@ -377,6 +378,7 @@ func runSettingsFrom(d config.Discovery, t config.Transport, det config.Detect, 
 		Concurrency:             d.Concurrency,
 		PerHost:                 d.PerHost,
 		RequestTimeout:          d.RequestTimeout.Std(),
+		StallTimeout:            d.StallTimeout.Std(),
 		ProviderTimeout:         d.ProviderTimeout.Std(),
 		RunTimeout:              d.RunTimeout.Std(),
 		MaxDocumentBytes:        d.MaxDocumentBytes,

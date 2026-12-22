@@ -145,7 +145,7 @@ func TestStallWatchdogOverridesNilError(t *testing.T) {
 		func(int) string { return "h" },
 		func(ctx context.Context, i int, progress func()) (int, error) {
 			<-ctx.Done()
-			return 42, nil
+			return 42, ctx.Err()
 		},
 		func(_ int, v int, werr error) { gotVal, gotErr = v, werr })
 	if err != nil {
@@ -172,7 +172,7 @@ func TestStallWatchdogPreservesPartialEvidenceAndAttempts(t *testing.T) {
 	got, err := runOne(context.Background(), 40*time.Millisecond, 0,
 		func(ctx context.Context, _ int, _ func()) (partialWork, error) {
 			<-ctx.Done()
-			return want, nil
+			return want, ctx.Err()
 		})
 	ce := apperr.AsError(err)
 	if ce == nil || ce.Class != contract.ClassTimeout {
@@ -187,7 +187,7 @@ func TestStallWatchdogWithoutPartialKeepsZero(t *testing.T) {
 	got, err := runOne(context.Background(), 40*time.Millisecond, 0,
 		func(ctx context.Context, _ int, _ func()) (partialWork, error) {
 			<-ctx.Done()
-			return partialWork{}, nil
+			return partialWork{}, ctx.Err()
 		})
 	if apperr.AsError(err) == nil {
 		t.Fatal("sin error de timeout")

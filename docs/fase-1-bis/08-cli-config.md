@@ -79,7 +79,8 @@ Grupo nuevo `discovery.*` (separado de los grupos de validación de F1):
 | `discovery.max_channels` | int | 50 | **Fase 4 (aditivo)**: canales entregados al validador; `totals.channels_extracted` conserva el total |
 | `discovery.concurrency` | int | 8 | propuesta |
 | `discovery.per_host` | int | 2 | propuesta |
-| `discovery.request_timeout` | duración | 10s | propuesta |
+| `discovery.request_timeout` | duración | 10s | propuesta; timeout de una solicitud individual |
+| `discovery.stall_timeout` | duración | 30s | **v0.4.1 (aditivo)**: inactividad máxima entre latidos del watchdog del crawler; `0` usa 30s, si se especifica debe estar en `20ms–5m`. El latido se deriva como `stall_timeout/4` (tope 200ms), siempre menor que el watchdog efectivo; distinto de `request_timeout` |
 | `discovery.provider_timeout` | duración | 300s | propuesta |
 | `discovery.run_timeout` | duración | 30m | propuesta |
 | `discovery.max_document_bytes` | int64 | 10485760 | propuesta; techo de **descompresión** |
@@ -199,6 +200,13 @@ iptvscan discover [--config <json>]
   `--include-warnings` añade `FUNCIONAL CON ADVERTENCIAS`, `--strict` incompatible (exit `2`).
 - **Cero canales no es error**: el descubrimiento informa y termina en `0`; sin canales no hay nada que
   validar ni exportar.
+
+**Limitación verificada del detector de carreras (`-race`):** en este entorno Ubuntu ARM64 bajo PRoot/Termux
+el toolchain es `go1.27.4 android/arm64` y rechaza `-race`; el cruce a `linux/arm64` con `gcc` compila pero
+ThreadSanitizer aborta porque Android/PRoot expone VMA de 39 bits y el detector exige 48 bits. No se ha
+ejecutado `-race` sobre el candidato local `fix/v0.4.1-watchdog-channels`, N-04 permanece PENDING y las
+pruebas deterministas de concurrencia **no sustituyen** a TSAN. Detalle en
+`docs/operatividad/bloqueo-race-arm64.md`.
 
 Pruebas: `internal/discovery/queries_test.go`, `gitlab_test.go`, `run_test.go` (BFS y reanudación),
 `real_network_test.go` (gated por `IPTVSCAN_REAL_NETWORK=1`), `internal/e2e/autonomous_test.go`

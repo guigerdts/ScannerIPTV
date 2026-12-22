@@ -71,6 +71,7 @@ paquetes, un módulo, una entrada en `go.mod`. Ninguna se añade a `go.mod` en e
 | Concurrencia global | 8 | `discovery.concurrency` |
 | Concurrencia por host | 2 | `discovery.per_host` |
 | Timeout por solicitud | 10 s | `discovery.request_timeout` |
+| Inactividad máxima entre latidos (watchdog) | 30 s | `discovery.stall_timeout` (`0` = 30s; rango `20ms–5m`; latido = `stall_timeout/4`, tope 200ms) |
 | Tiempo por proveedor | 300 s | `discovery.provider_timeout` |
 | Tiempo por corrida | 30 min | `discovery.run_timeout` |
 | Tamaño máximo de documento (descomprimido) | 10 MiB | `discovery.max_document_bytes` |
