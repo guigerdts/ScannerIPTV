@@ -861,7 +861,7 @@ Disponibilidad verificada en esta máquina. Si alguna falta, se informa la limit
 | **Context7** | Disponible (MCP). Consultas ejecutadas para D1–D4 | Consultar documentación oficial **antes** de adoptar una librería, API o protocolo; registrar la referencia en la decisión |
 | **Engram** | Disponible | Registrar decisiones, descubrimientos, restricciones y soluciones; recuperar contexto al reanudar |
 | **Codegraph** | CLI 1.6.7; sin `.codegraph/` (no hay código) | Indexar y consultar estructura/dependencias a partir de Fase 2, antes de refactorizar |
-| **GGA** | `gga v2.10.1` | Auditoría técnica de cambios revisables; obligatoria en la puerta de Fase 5 |
+| **GGA** | `gga v2.10.1` | **Obligatorio antes de cada commit**: `gga run` vía hook pre-commit (`.gga` con `PROVIDER="opencode:opencode/hy4-flash-free"`, `RULES_FILE="AGENTS.md"`); sin `CODE REVIEW PASSED` no se commitea salvo decisión expresa del propietario. La revisión nativa de Gentle AI es complementaria. N-04 sigue PENDING hasta `go test -race` válido sobre el candidato exacto |
 
 Limitación registrada de esta fase: la búsqueda web devolvió **HTTP 402**, por lo que no se pudo verificar
 documentación externa sobre W3U. Decisión 2026-12-16: W3U queda como formato no soportado con motivo
@@ -871,6 +871,7 @@ explícito, sin implementar por conjetura y sin bloquear el cierre.
 
 - Leer este README y `SPEC.md` antes de planificar; `AGENTS.md` fija las reglas no negociables.
 - Implementar por módulos con pruebas antes de la integración; nunca arrastrar fallos conocidos.
+- Pasar GGA (`gga run`, hook pre-commit) **antes de cada commit**; si la revisión queda bloqueada o incompleta, no crear el commit y reportar el bloqueo.
 - Actualizar el estado del roadmap en este archivo al cerrar cada fase o hito, con la evidencia asociada.
 - Toda decisión nueva se registra en la tabla §13 con su requisito y su evidencia, y se archiva en Engram.
 

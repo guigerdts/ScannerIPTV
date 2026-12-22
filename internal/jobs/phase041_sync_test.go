@@ -23,6 +23,20 @@ func TestWatchdogCompletionSynchronizationRepeated(t *testing.T) {
 	}
 }
 
+// Contrato v0.4.1: si work traga la cancelación del watchdog y retorna nil,
+// el éxito prevalece (sin job.stalled falso). Complementa los tests D3, que
+// exigen propagar ctx.Err() para conservar ClassTimeout con valor parcial.
+func TestWatchdogSwallowedCancellationSucceeds(t *testing.T) {
+	got, err := runOne(context.Background(), 30*time.Millisecond, 0,
+		func(ctx context.Context, _ int, _ func()) (int, error) {
+			<-ctx.Done()
+			return 42, nil
+		})
+	if err != nil || got != 42 {
+		t.Fatalf("got=%d err=%v, quiero 42/nil", got, err)
+	}
+}
+
 func TestWatchdogManyConcurrentWorkersWithHeartbeats(t *testing.T) {
 	e := New(Options{Workers: 8, PerHost: 8, StallTimeout: 40 * time.Millisecond})
 	const n = 32

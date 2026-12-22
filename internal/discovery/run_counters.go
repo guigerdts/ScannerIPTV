@@ -16,16 +16,18 @@ import (
 // RunCounters es el estado acotado que debe sobrevivir a la reanudación.
 // Solo guarda huellas y agregados: nunca URLs completas (D6).
 type RunCounters struct {
-	Version       int            `json:"version"`
-	SeenCand      []string       `json:"seen_cand"`
-	Settled       []string       `json:"settled"`
-	SeenDocs      int            `json:"seen_docs"`
-	Channels      int            `json:"channels"`
-	Repositories  int            `json:"repositories"`
-	PerProvider   map[string]int `json:"per_provider,omitempty"`
-	PerHost       map[string]int `json:"per_host,omitempty"`
-	LimitDetail   map[string]int `json:"limit_detail,omitempty"`
-	LimitOverflow map[string]int `json:"limit_overflow,omitempty"`
+	Version        int            `json:"version"`
+	SeenCand       []string       `json:"seen_cand"`
+	Settled        []string       `json:"settled"`
+	SeenDocs       int            `json:"seen_docs"`
+	Channels       int            `json:"channels"`
+	Repositories   int            `json:"repositories"`
+	PerProvider    map[string]int `json:"per_provider,omitempty"`
+	PerHost        map[string]int `json:"per_host,omitempty"`
+	LimitDetail    map[string]int `json:"limit_detail,omitempty"`
+	LimitOverflow  map[string]int `json:"limit_overflow,omitempty"`
+	Sources        []SourceReport `json:"sources,omitempty"`
+	IndexExtracted int            `json:"index_extracted,omitempty"`
 }
 
 const runCountersVersion = 1
@@ -74,6 +76,8 @@ func (s *runState) saveRunCounters() error {
 	for k, v := range s.limitOverflow {
 		c.LimitOverflow[string(k)] = v
 	}
+	c.Sources = append(c.Sources, s.rep.Sources...)
+	c.IndexExtracted = s.indexExtracted
 	data, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
 		return err
@@ -114,6 +118,8 @@ func (s *runState) restoreCounters(c *RunCounters) {
 	for k, v := range c.LimitOverflow {
 		s.limitOverflow[Reason(k)] = v
 	}
+	s.rep.Sources = append(s.rep.Sources, c.Sources...)
+	s.indexExtracted = c.IndexExtracted
 }
 
 // archivePriorReport conserva el informe anterior antes de que la reanudación

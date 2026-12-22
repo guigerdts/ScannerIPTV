@@ -50,8 +50,9 @@ type Discovery struct {
 	RequestTimeout          Duration `json:"request_timeout"`
 	// StallTimeout es la inactividad máxima permitida entre latidos de una
 	// operación, distinta del timeout de una solicitud individual (Defecto A).
-	// Cero usa el default de 30s; si se especifica, debe ser >= 20ms para que
-	// el latido derivado (stall_timeout/4) no sature el scheduler ni supere stall.
+	// Cero usa discovery.DefaultStallTimeout; si se especifica, debe ser >=
+	// discovery.MinStallTimeout para que el latido derivado (stall_timeout/4,
+	// tope discovery.HeartbeatCap) no sature el scheduler ni supere stall.
 	StallTimeout        Duration         `json:"stall_timeout,omitempty"`
 	ProviderTimeout     Duration         `json:"provider_timeout"`
 	RunTimeout          Duration         `json:"run_timeout"`
@@ -109,7 +110,7 @@ func defaultDiscovery() Discovery {
 		Concurrency:             8,
 		PerHost:                 2,
 		RequestTimeout:          Duration(10 * time.Second),
-		StallTimeout:            Duration(30 * time.Second),
+		StallTimeout:            Duration(discovery.DefaultStallTimeout),
 		ProviderTimeout:         Duration(300 * time.Second),
 		RunTimeout:              Duration(30 * time.Minute),
 		MaxDocumentBytes:        10485760,
@@ -156,8 +157,10 @@ func (d Discovery) validate() error {
 		return fail("max_candidates", d.MaxCandidates, "rango 1–1000000")
 	}
 	if d.StallTimeout < 0 || d.StallTimeout > Duration(5*time.Minute) ||
-		(d.StallTimeout > 0 && d.StallTimeout < Duration(20*time.Millisecond)) {
-		return fail("stall_timeout", d.StallTimeout, "0 (default 30s) o rango 20ms–5m")
+		(d.StallTimeout > 0 && d.StallTimeout < Duration(discovery.MinStallTimeout)) {
+		return fail("stall_timeout", d.StallTimeout,
+			"0 (default "+discovery.DefaultStallTimeout.String()+") o rango "+
+				discovery.MinStallTimeout.String()+"–5m")
 	}
 	if d.PageSize < 0 || d.PageSize > 100 {
 		return fail("page_size", d.PageSize, "rango 0–100")

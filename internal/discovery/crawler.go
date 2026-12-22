@@ -42,9 +42,11 @@ type CrawlerOptions struct {
 	Fetcher *transport.Fetcher
 	// Heartbeat es el intervalo entre latidos durante una operación de fetch
 	// larga (robots, reintentos, backoff, lectura). Debe ser menor que el
-	// StallTimeout del watchdog (Defecto A).
-	Heartbeat time.Duration
-	UserAgent string
+	// StallTimeout del watchdog (Defecto A); si se declara StallTimeout,
+	// NewCrawler acota Heartbeat a heartbeatFor(StallTimeout).
+	Heartbeat    time.Duration
+	StallTimeout time.Duration
+	UserAgent    string
 	// AllowedContentTypes es la allowlist efectiva de la corrida (N-02). Vacía
 	// significa la lista cerrada documentada; un subconjunto restringe el fetch.
 	AllowedContentTypes []string
@@ -129,8 +131,14 @@ func NewCrawler(opt CrawlerOptions) *Crawler {
 	if opt.RetryJitter < 0 {
 		opt.RetryJitter = DefaultRetryJitter
 	}
-	if opt.Heartbeat <= 0 {
-		opt.Heartbeat = 200 * time.Millisecond
+	if opt.StallTimeout > 0 {
+		// El componente impone el invariante documentado: latido < watchdog.
+		if maxBeat := heartbeatFor(opt.StallTimeout); opt.Heartbeat <= 0 || opt.Heartbeat > maxBeat {
+			opt.Heartbeat = maxBeat
+		}
+	} else if opt.Heartbeat <= 0 {
+		// Construcción directa sin watchdog declarado: asume el default de 30s.
+		opt.Heartbeat = HeartbeatCap
 	}
 	if opt.Clock == nil {
 		opt.Clock = time.Now

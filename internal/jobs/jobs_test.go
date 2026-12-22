@@ -135,6 +135,13 @@ func TestCancelStopsEverything(t *testing.T) {
 	}
 }
 
+// Contrato v0.4.1 (cambio documentado, Defecto A): cuando el watchdog cancela
+// por estancamiento, `work` recibe ctx.Err() y debe propagarlo para que runOne
+// devuelva ClassTimeout preservando el valor parcial. Si `work` ignora o traga
+// esa cancelación y retorna nil, la finalización prevalece y no hay job.stalled
+// (ver TestWatchdogSwallowedCancellationSucceeds). Por eso estos tres tests
+// cambiaron `return …, nil` por `return …, ctx.Err()` sin debilitar D3.
+//
 // D3 (corregido): el valor parcial se propaga, pero el estancamiento sigue
 // siendo un timeout reintentable y no un éxito.
 func TestStallWatchdogOverridesNilError(t *testing.T) {

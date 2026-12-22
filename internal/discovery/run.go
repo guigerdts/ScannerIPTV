@@ -517,6 +517,7 @@ func Run(ctx context.Context, opt RunOptions) (RunReport, error) {
 			MaxDocumentBytes:    opt.Settings.MaxDocumentBytes,
 			RobotsTTL:           opt.Settings.RobotsCacheTTL,
 			Heartbeat:           heartbeatFor(opt.Settings.StallTimeout),
+			StallTimeout:        opt.Settings.StallTimeout,
 			RetryAttempts:       opt.Settings.RetryMaxAttempts,
 			RetryBase:           opt.Settings.Backoff.Base,
 			RetryFactor:         opt.Settings.Backoff.Factor,
@@ -563,6 +564,10 @@ func Run(ctx context.Context, opt RunOptions) (RunReport, error) {
 	}
 
 	state.restoreCounters(stateCounters)
+	// Al reanudar, los contadores pueden restaurar rep.Sources y rep.Channels:
+	// reindexarlos aquí evita duplicar fuentes o reenviar canales ya entregados.
+	state.emittedChFP = seedEmittedChannels(rep.Channels)
+	state.indexSourceIdx = seedIndexSources(rep.Sources)
 
 	queries := GenerateQueries(opt.Seeds, opt.Settings.MaxCandidates)
 
@@ -1569,7 +1574,7 @@ func (s *runState) drain(ctx context.Context) error {
 		// de una solicitud individual (RequestTimeout).
 		stall := s.opt.Settings.StallTimeout
 		if stall <= 0 {
-			stall = 30 * time.Second
+			stall = DefaultStallTimeout
 		}
 		exec := jobs.New(jobs.Options{Workers: workers, PerHost: perHost, StallTimeout: stall})
 		results := make([]CrawlResult, len(batch))
@@ -1615,20 +1620,28 @@ func (s *runState) drain(ctx context.Context) error {
 	return nil
 }
 
+// Única fuente de verdad para los tiempos del watchdog y del latido, compartida
+// con internal/config (que importa este paquete).
+const (
+	DefaultStallTimeout = 30 * time.Second
+	MinStallTimeout     = 20 * time.Millisecond
+	HeartbeatCap        = 200 * time.Millisecond
+)
+
 // heartbeatFor deriva el intervalo de latido del watchdog como una fracción del
 // timeout efectivo, siempre estrictamente menor que stall (incluso para valores
-// pequeños) y acotado a 200 ms para no saturar el scheduler en corridas largas.
-// La validación de configuración fija un mínimo de 20 ms para stall_timeout, de
-// modo que el latido nunca baja de 5 ms en producción.
+// pequeños) y acotado a HeartbeatCap para no saturar el scheduler en corridas
+// largas. La validación de configuración exige stall_timeout >= MinStallTimeout,
+// de modo que el latido nunca baja de 5 ms en producción.
 func heartbeatFor(stall time.Duration) time.Duration {
 	if stall <= 0 {
-		stall = 30 * time.Second
+		stall = DefaultStallTimeout
 	}
 	h := stall / 4
-	if h > 200*time.Millisecond {
-		h = 200 * time.Millisecond
+	if h > HeartbeatCap {
+		h = HeartbeatCap
 	}
-	if h <= 0 {
+	if h < time.Nanosecond {
 		h = time.Nanosecond
 	}
 	return h

@@ -186,7 +186,8 @@ y la suite completa como controles alternativos. No hubo commits, tags ni push.
 
 Estado de publicación: `v0.4.0` existe como tag anotado y fue publicado en Git (`e420c283…`), con N-04
 `PENDING_CONFIRMATION — DIFERIDO` aceptado como no bloqueante (`RISK_REGISTER.md`). La rama
-`fix/v0.4.1-watchdog-channels` es un candidato local sin commit, tag ni push; N-04 sigue PENDING porque no
+`fix/v0.4.1-watchdog-channels` tiene el commit local `72bde68775be6229834dabe70eacf4a48d48a944`
+(`release: prepare ScannerIPTV v0.4.1`), sin push ni tag propio; N-04 sigue PENDING porque no
 existe ejecución válida de `go test -race` sobre ese candidato exacto (toolchain `android/arm64` y VMA de
 39 bits bajo Android/PRoot frente a los 48 bits que exige ThreadSanitizer). Las pruebas convencionales no
 sustituyen al detector de carreras y no se inventa ningún resultado de CI.

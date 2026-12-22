@@ -114,7 +114,13 @@ source of truth.
 - **Engram** — save decisions, discoveries, constraints, and fixes; recall at session start and on resume.
 - **Codegraph** — once code exists, index it (`gentle-ai codegraph init --cwd .`) and use it for structure,
   dependency, and impact questions before refactoring. It is not applicable while the repo has no source.
-- **GGA** — run technical audit on reviewable changes; required at the Phase 5 quality gate.
+- **GGA (obligatorio antes de cada commit)** — todo cambio revisable debe pasar por la auditoría de
+  **Gentleman Guardian Angel (`gga run`, hook pre-commit instalado con `gga install`, configurado en `.gga`
+  con `PROVIDER="opencode:opencode/hy4-flash-free"` y `RULES_FILE="AGENTS.md"`)** **antes de ejecutar
+  `git commit`**. La revisión nativa de Gentle AI (`gentle-ai review assess` / `review-integration/v2`) es
+  complementaria cuando esté disponible, pero no sustituye al gate `gga`. No se crea el commit si `gga`
+  bloquea o falla: se informa el bloqueo y se espera decisión expresa del propietario. N-04 sigue PENDING
+  hasta `go test -race` válido sobre el candidato exacto.
 - If a tool is unavailable, say so and continue within verified evidence. Never simulate a tool result.
 
 ## Working rules

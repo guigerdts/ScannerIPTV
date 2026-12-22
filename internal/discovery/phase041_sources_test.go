@@ -144,6 +144,63 @@ func TestIndexChannelsSourceTotalsAndProvenance(t *testing.T) {
 	}
 }
 
+// Regresión del hallazgo Spec: --resume debe conservar fuentes y contadores de
+// extracción de índices M3U para que report.json y CLI sigan siendo coherentes.
+func TestIndexSourceTotalsSurviveResume(t *testing.T) {
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/robots.txt" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "audio/x-mpegurl")
+		fmt.Fprintf(w, "#EXTM3U\n"+
+			"#EXTINF:-1,A\n%s/uno.m3u8\n"+
+			"#EXTINF:-1,B\n%s/dos.m3u8\n"+
+			"#EXTINF:-1,C\n%s/tres.m3u8\n"+
+			"#EXTINF:-1,D\n%s/cuatro.m3u8\n",
+			srv.URL, srv.URL, srv.URL, srv.URL)
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	st := testRunSettings()
+	st.MaxChannels = 2
+	st.MaxDocuments = 1
+	w := NewWebIndex(WebIndexOptions{
+		ID: "iptvindex", Indexes: []string{srv.URL + "/index.m3u"}, UserAgent: UserAgent("test"),
+		Fetcher: loopbackFetcher(2*time.Second, 1, nil), MaxBytes: 1 << 20,
+		AllowedContentTypes: []string{"audio/x-mpegurl", ""},
+	})
+	opts := RunOptions{
+		Settings: st, Providers: []Provider{w}, Seeds: []string{"iptv"},
+		StateDir: dir, RunID: "run-resume-index", Now: fixedNow, UserAgent: UserAgent("test"),
+		Crawler: testCrawler(loopbackFetcher(2*time.Second, 1, nil), CrawlerOptions{}),
+	}
+	first, err := Run(context.Background(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Totals.Sources != 1 || first.Totals.Channels != 2 || first.Totals.ChannelsExtracted != 4 {
+		t.Fatalf("primera corrida totals=%#v", first.Totals)
+	}
+	opts.Resume = true
+	second, err := Run(context.Background(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(second.Sources) != 1 || second.Sources[0].Channels != 2 {
+		t.Fatalf("fuentes tras resume=%#v, quiero 1 fuente con 2 canales", second.Sources)
+	}
+	if second.Totals.Sources != 1 || second.Totals.Channels != 2 || second.Totals.ChannelsExtracted != 4 {
+		t.Fatalf("totales tras resume=%#v, quiero 1/2/4", second.Totals)
+	}
+	if len(second.Channels) != 4 || countEmitted(second.Channels) != 2 {
+		t.Fatalf("objetos de canal tras resume=%d emitted=%d, quiero 4/2",
+			len(second.Channels), countEmitted(second.Channels))
+	}
+}
+
 // El latido derivado de stall_timeout siempre es menor que el timeout efectivo,
 // incluso para valores pequeños, y mantiene el valor predeterminado de 30s.
 func TestHeartbeatForSmallStallTimeouts(t *testing.T) {
@@ -170,6 +227,20 @@ func TestHeartbeatForSmallStallTimeouts(t *testing.T) {
 		}
 		if got >= effective {
 			t.Errorf("heartbeatFor(%s)=%s no es menor que el watchdog", tc.stall, got)
+		}
+	}
+}
+
+// NewCrawler impone latido < watchdog incluso con StallTimeout pequeño o un
+// Heartbeat explícitamente demasiado grande.
+func TestNewCrawlerClampsHeartbeatBelowStallTimeout(t *testing.T) {
+	for _, stall := range []time.Duration{20 * time.Millisecond, 100 * time.Millisecond, time.Second, 30 * time.Second} {
+		c := NewCrawler(CrawlerOptions{
+			Fetcher:      loopbackFetcher(2*time.Second, 1, nil),
+			StallTimeout: stall, Heartbeat: 10 * time.Second,
+		})
+		if c.opt.Heartbeat >= stall {
+			t.Errorf("StallTimeout=%s: heartbeat=%s no es menor", stall, c.opt.Heartbeat)
 		}
 	}
 }

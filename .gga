@@ -1,24 +1,43 @@
-# Gentleman Guardian Angel — configuración de ScannerIPTV
-# Proyecto Go 1.27, CGO deshabilitado, ARM64 / Termux-PRoot.
-# Configurada para este repositorio; no reutiliza la plantilla TypeScript.
+# Gentleman Guardian Angel Configuration
+# https://github.com/your-org/gga
 
 # AI Provider (required)
-# Disponibles en este entorno: gemini, ollama, opencode. claude/codex/cursor no están instalados.
-# gemini 0.45.2 no tiene método de autenticación configurado (sin GEMINI_API_KEY ni auth en settings.json).
-# ollama no tiene servidor activo. Se usa opencode con un modelo free ya disponible en el runtime.
-PROVIDER="opencode:opencode/deepseek-v4.1-flash-free"
+# Options: claude, gemini, codex, opencode, cursor[:model], kilo[:model], kiro, ollama:<model>, lmstudio[:model], github:<model>, minimax[:model]
+# Examples:
+#   PROVIDER="claude"
+#   PROVIDER="gemini"
+#   PROVIDER="codex"
+#   PROVIDER="opencode"
+#   PROVIDER="opencode:anthropic/claude-opus-4-5"
+#   PROVIDER="cursor"
+#   PROVIDER="cursor:composer-2"
+#   PROVIDER="kilo"
+#   PROVIDER="kilo:anthropic/claude-sonnet-4-5"
+#   PROVIDER="kiro"
+#   PROVIDER="ollama:llama3.2"
+#   PROVIDER="ollama:codellama"
+#   PROVIDER="lmstudio"
+#   PROVIDER="lmstudio:qwen2.5-coder-7b-instruct"
+#   PROVIDER="github:gpt-4o"
+#   PROVIDER="github:deepseek-r1"
+#   PROVIDER="minimax"
+#   PROVIDER="minimax:MiniMax-M3"
+PROVIDER="opencode:opencode/hy4-flash-free"
 
 # File patterns to include in review (comma-separated)
-# Go de producción y módulo. Los archivos de prueba se excluyen abajo (ver EXCLUDE_PATTERNS).
-FILE_PATTERNS="*.go,*.mod"
+# Default: * (all files)
+# Examples:
+#   FILE_PATTERNS="*.ts,*.tsx"
+#   FILE_PATTERNS="*.py"
+#   FILE_PATTERNS="*.go,*.mod"
+FILE_PATTERNS="*"
 
 # File patterns to exclude from review (comma-separated)
-# - *_test.go: la suite go test ya los ejercita; incluirlos triplica el volumen de revisión
-#   sin aportar valor contractual (decisión documentada en docs/fase-1-bis/13-gga).
-# - testdata/**: fixtures no ejecutables.
-# - bin/, runs/: artefactos y salidas de ejecución.
-# - go.sum: artefacto generado, no código.
-EXCLUDE_PATTERNS="*_test.go,testdata/**,bin/**,runs/**,go.sum"
+# Default: none
+# Examples:
+#   EXCLUDE_PATTERNS="*.test.ts,*.spec.ts"
+#   EXCLUDE_PATTERNS="*_test.go,*.mock.ts"
+EXCLUDE_PATTERNS="*.sum,*.lock"
 
 # File containing code review rules
 # Default: AGENTS.md
@@ -30,5 +49,17 @@ STRICT_MODE="true"
 
 # Timeout in seconds for AI provider response
 # Default: 300 (5 minutes)
-# Subido porque el entorno PRoot es lento y la revisión de baseline abarca varios paquetes.
-TIMEOUT="600"
+# Increase for large changesets or slow connections
+TIMEOUT="300"
+
+# OpenCode provider: optional reasoning effort / variant
+# Examples: minimal, low, medium, high, max
+# OPENCODE_VARIANT="high"
+
+# OpenCode provider: optional agent profile
+# Keep this lightweight. Agent prompts can add significant token overhead.
+# OPENCODE_AGENT="gga-reviewer"
+
+# Base branch for --pr-mode (auto-detects main/master/develop if empty)
+# Default: auto-detect
+# PR_BASE_BRANCH="main"
