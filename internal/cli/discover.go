@@ -58,7 +58,7 @@ func providerSettingsFrom(cfg config.Config) discovery.ProviderSettings {
 // pasar por flag.
 func newDiscoverProviders(cfg config.Config, ids []string) ([]discovery.Provider, error) {
 	settings := providerSettingsFrom(cfg)
-	ua := discovery.UserAgent(version())
+	ua := userAgent()
 	registry := discovery.NewProviderRegistry()
 	register := func(id discovery.ProviderID, factory discovery.ProviderFactory) {
 		// El registro se construye aquí; un error sería un defecto de cableado.
@@ -196,7 +196,7 @@ func runDiscoverWith(args []string, stdin io.Reader, stderr io.Writer, deps disc
 	var channels []contract.Channel
 	report, runErr := discovery.Run(ctx, discovery.RunOptions{
 		Settings:  runSettingsFrom(cfg.Discovery, cfg.Transport, cfg.Detect, cfg.Limits),
-		UserAgent: discovery.UserAgent(version()),
+		UserAgent: userAgent(),
 		Providers: providers,
 		Seeds:     cfg.Discovery.Seeds,
 		StateDir:  cfg.Discovery.StateDir,
@@ -289,7 +289,7 @@ func runDiscoverWith(args []string, stdin io.Reader, stderr io.Writer, deps disc
 		IncludeWarn: discoverIncludeWarnings(*includeWarn, cfg),
 		Strict:      *strict,
 		Output:      outFile,
-		Version:     version(),
+		Version:     Version(),
 		Command:     []string{"discover"},
 		Stderr:      stderr,
 	})

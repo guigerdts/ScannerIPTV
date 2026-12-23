@@ -232,7 +232,7 @@ func dispatch(cfg config.Config, ins []source.Input, include, strict, strictSour
 		Config: cfg, Inputs: ins,
 		IncludeWarn: include || cfg.Export.IncludeWarnings,
 		Strict:      strict, StrictSources: strictSources,
-		Output: output, Version: version(), Command: cmd,
+		Output: output, Version: Version(), Command: cmd,
 		Stderr: stderr,
 	})
 	// El resultado de app.Run ya distingue cancelación antes del rename de una
@@ -280,8 +280,6 @@ func applyOverrides(cfg *config.Config, jobs, perHost int, timeout time.Duration
 	}
 	return cfg.Validate()
 }
-
-func version() string { return "iptvscan 0.4.0" }
 
 func usage(w io.Writer) {
 	printCommands(w, "")

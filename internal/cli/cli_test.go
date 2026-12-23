@@ -1,10 +1,13 @@
 package cli
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"scanneriptv/internal/discovery"
 )
 
 func runCLI(t *testing.T, stdin string, args ...string) (int, string) {
@@ -19,8 +22,64 @@ func TestVersion(t *testing.T) {
 	if code != ExitOK {
 		t.Fatalf("exit %d", code)
 	}
-	if !strings.Contains(out, "iptvscan") {
-		t.Fatalf("salida: %q", out)
+	want := discovery.Product + " " + Version()
+	if strings.TrimSpace(out) != want {
+		t.Fatalf("salida = %q, quiero %q", strings.TrimSpace(out), want)
+	}
+	if strings.Contains(out, "0.4.0") || strings.Contains(out, discovery.Product+"/") {
+		t.Fatalf("versión obsoleta o nombre duplicado: %q", out)
+	}
+}
+
+// La versión efectiva es la misma para `version`, User-Agent y journal, sin
+// duplicar el nombre del producto ni introducir espacios en el User-Agent.
+func TestVersionAndUserAgentConsistency(t *testing.T) {
+	t.Logf("version=%q userAgent=%q", version(), userAgent())
+	v := Version()
+	if v == "" || strings.ContainsAny(v, " \t") || strings.Contains(v, discovery.Product) {
+		t.Fatalf("versión inválida: %q", v)
+	}
+	ua := userAgent()
+	if ua != discovery.Product+"/"+v {
+		t.Fatalf("User-Agent = %q, quiero %q", ua, discovery.Product+"/"+v)
+	}
+	if strings.Contains(ua, discovery.Product+"/"+discovery.Product) {
+		t.Fatalf("doble prefijo en User-Agent: %q", ua)
+	}
+}
+
+func TestJournalRecordsEffectiveVersion(t *testing.T) {
+	dir := t.TempDir()
+	list := filepath.Join(dir, "l.m3u")
+	if err := os.WriteFile(list, []byte("#EXTM3U\n#EXTINF:-1,A\nhttp://127.0.0.1:1/abc.ts\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := filepath.Join(dir, "cfg.json")
+	if err := os.WriteFile(cfg, []byte(`{"journal":{"dir":"`+filepath.ToSlash(dir)+`/runs"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, _ := runCLI(t, "", "scan", "--input", list, "--output", filepath.Join(dir, "o.m3u"), "--config", cfg)
+	if code != ExitNoArtifact {
+		t.Fatalf("exit %d", code)
+	}
+	runs, err := filepath.Glob(filepath.Join(dir, "runs", "run-*", "run.json"))
+	if err != nil || len(runs) != 1 {
+		t.Fatalf("run.json: %v %v", runs, err)
+	}
+	data, err := os.ReadFile(runs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Version     string            `json:"version"`
+		Environment map[string]string `json:"environment"`
+	}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc.Version != Version() || doc.Environment["version"] != Version() {
+		t.Fatalf("journal version=%q environment.version=%q, quiero %q",
+			doc.Version, doc.Environment["version"], Version())
 	}
 }
 

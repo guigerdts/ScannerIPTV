@@ -16,7 +16,7 @@ URLs y no interpreta diagnósticos: ejecuta el scanner y recibe el archivo final
 
 | | |
 |---|---|
-| Estado | **v0.4.0 publicada** · Fase 0 cerrada y ratificada · Fase 1 aprobada el 2026-12-13 · Fase 1 bis aprobada el 2026-12-14 · correcciones T1.1–T9.2 cerradas y auditadas · descubrimiento, validación, catálogo y exportación verificados en corrida real · N-04 diferido no bloqueante |
+| Estado | **v0.4.1 publicada** (`6e786e16…`, tag `v0.4.1`) · Fase 0 cerrada y ratificada · Fase 1 aprobada el 2026-12-13 · Fase 1 bis aprobada el 2026-12-14 · correcciones T1.1–T9.2 cerradas y auditadas · descubrimiento, validación, catálogo y exportación verificados en corrida real · N-04 diferido no bloqueante |
 | Entorno objetivo | Ubuntu (aarch64) dentro de Termux, ejecución local |
 | Documento normativo | [`SPEC.md`](./SPEC.md) — **v2**, descubrimiento autónomo como núcleo |
 | Versión normativa anterior | [`docs/historico/SPEC-v1-original-2026-12-13.md`](docs/historico/SPEC-v1-original-2026-12-13.md) — v1 verbatim, sha256 `6da42f65…3790` |
@@ -879,7 +879,7 @@ explícito, sin implementar por conjetura y sin bloquear el cierre.
 
 | Uso | Comando |
 |---|---|
-| Compilar | `make build` (`CGO_ENABLED=0 go build -trimpath -o bin/iptvscan ./cmd/iptvscan`) |
+| Compilar | `make build` (`CGO_ENABLED=$(CGO_ENABLED) go build $(BUILD_FLAGS) -o bin/iptvscan ./cmd/iptvscan`). Si HEAD tiene tag exacto `vX.Y.Z`, inyecta `X.Y.Z` con `-ldflags -X scanneriptv/internal/cli.buildVersion=...`; sin tag usa `0.4.2-dev`. Conserva `-trimpath` y no depende de `-buildvcs`. `BUILD_VERSION=...` permite probar la inyección sin crear tags. |
 | Suite completa | `make test` (`CGO_ENABLED=0 go test ./...`) |
 | Un paquete | `CGO_ENABLED=0 go test ./internal/app/... -count=1` |
 | Una prueba | `CGO_ENABLED=0 go test ./internal/transport/... -run TestMaxRedirectsExactBoundary -count=1 -v` |
@@ -888,6 +888,13 @@ explícito, sin implementar por conjetura y sin bloquear el cierre.
 | Carreras | `make race` — limitación local en `android/arm64`; verificado en CI Linux (`.github/workflows/race.yml`, `CGO_ENABLED=1 go test -race ./... -count=1`) |
 
 `make` no requiere instalación adicional: usa el `go` del `PATH` y `CGO_ENABLED=0` por defecto.
+
+**Identificación de versión (defecto v0.4.1 → corrección v0.4.2):** v0.4.1 publicó un literal
+hardcodeado `"iptvscan 0.4.0"` en `internal/cli/cli.go`, que afectaba a `iptvscan version`, journal,
+metadatos y User-Agent (`iptvscan/iptvscan 0.4.0`). Desde v0.4.2 la única fuente es
+`internal/cli/version.go`: `buildVersion` (`0.4.2-dev` por defecto, inyectable por `-ldflags -X`),
+`discovery.Product` (`"iptvscan"`) y `discovery.UserAgent(Version())` → `iptvscan/0.4.2`. Los esquemas
+`reportVersion`, `frontierVersion` y `runCountersVersion` siguen en `1`, independientes de la versión.
 
 ### 19.2 Riesgos residuales conocidos de Fase 2
 

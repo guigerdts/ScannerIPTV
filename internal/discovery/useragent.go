@@ -2,9 +2,9 @@ package discovery
 
 import "strings"
 
-// userAgentProduct es el identificador contractual único del producto. Todas
-// las peticiones del crawler y de los proveedores deben usar UserAgent().
-const userAgentProduct = "iptvscan"
+// Product es el identificador contractual único del producto. Todas las
+// peticiones del crawler y de los proveedores deben usar UserAgent().
+const Product = "iptvscan"
 
 // UserAgent devuelve el único User-Agent del producto. Sin versión devuelve el
 // nombre del producto; con versión, "iptvscan/<versión>". Ningún proveedor debe
@@ -12,7 +12,7 @@ const userAgentProduct = "iptvscan"
 func UserAgent(version string) string {
 	version = strings.TrimSpace(version)
 	if version == "" {
-		return userAgentProduct
+		return Product
 	}
-	return userAgentProduct + "/" + version
+	return Product + "/" + version
 }
