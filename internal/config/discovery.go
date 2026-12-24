@@ -74,14 +74,6 @@ type Discovery struct {
 	WebSearchURL string `json:"web_search_url,omitempty"`
 }
 
-// declaredProviders es la lista cerrada de proveedores declarados. Un id fuera de
-// ella es error de configuración (08 §2). Todos los declarados son públicos y sin
-// credenciales: GitHub y GitLab exponen sendas APIs oficiales.
-var declaredProviders = map[string]bool{
-	"github": true, "gitlab": true, "webindex": true, "websearch": true,
-	"hn": true, "iptvindex": true,
-}
-
 // discoveryContentTypes reproduce la lista cerrada de 03 §5 para los defaults; la
 // validación usa discovery.KnownContentType como única fuente de verdad.
 var discoveryContentTypes = []string{
@@ -94,7 +86,10 @@ var discoveryContentTypes = []string{
 func defaultDiscovery() Discovery {
 	types := append([]string(nil), discoveryContentTypes...)
 	return Discovery{
-		Providers:               []string{"github", "gitlab"},
+		// Sin lista fija: vacío significa "todos los adaptadores registrados". El
+		// registro de capacidades es la única autoridad del universo; una lista
+		// explícita solo acota qué adaptadores se consultan.
+		Providers:               nil,
 		StateDir:                DefaultDiscoveryStateDir,
 		MaxCandidates:           1000,
 		PageSize:                30,
@@ -137,8 +132,8 @@ func (d Discovery) validate() error {
 	}
 	seenProviders := map[string]bool{}
 	for _, id := range d.Providers {
-		if !declaredProviders[id] {
-			return fail("providers", id, "proveedor no declarado")
+		if strings.TrimSpace(id) == "" {
+			return fail("providers", id, "identificador de proveedor vacío")
 		}
 		if seenProviders[id] {
 			return fail("providers", id, "proveedor duplicado")
@@ -332,6 +327,10 @@ func ApplyDiscoveryEnv(c *Config, lookup func(string) (string, bool)) error {
 
 	applyList("PROVIDERS", &d.Providers)
 	applyList("SEEDS", &d.Seeds)
+	applyList("WEB_INDEXES", &d.WebIndexes)
+	if v, ok := env("WEB_SEARCH_URL"); ok {
+		d.WebSearchURL = strings.TrimSpace(v)
+	}
 	if v, ok := env("STATE_DIR"); ok {
 		d.StateDir = strings.TrimSpace(v)
 	}
@@ -346,6 +345,8 @@ func ApplyDiscoveryEnv(c *Config, lookup func(string) (string, bool)) error {
 		{"MAX_DOCUMENTS_PER_PROVIDER", "max_documents_per_provider", &d.MaxDocumentsPerProvider},
 		{"MAX_DOCUMENTS_PER_DOMAIN", "max_documents_per_domain", &d.MaxDocumentsPerDomain},
 		{"MAX_HOSTS", "max_hosts", &d.MaxHosts},
+		{"PAGE_SIZE", "page_size", &d.PageSize},
+		{"MAX_PAGES", "max_pages", &d.MaxPages},
 		{"MAX_REPOSITORIES", "max_repositories", &d.MaxRepositories},
 		{"MAX_REPOSITORY_FILES", "max_repository_files", &d.MaxRepositoryFiles},
 		{"MAX_CHANNELS", "max_channels", &d.MaxChannels},
@@ -378,6 +379,7 @@ func ApplyDiscoveryEnv(c *Config, lookup func(string) (string, bool)) error {
 		dst    *Duration
 	}{
 		{"REQUEST_TIMEOUT", "request_timeout", &d.RequestTimeout},
+		{"STALL_TIMEOUT", "stall_timeout", &d.StallTimeout},
 		{"PROVIDER_TIMEOUT", "provider_timeout", &d.ProviderTimeout},
 		{"RUN_TIMEOUT", "run_timeout", &d.RunTimeout},
 		{"ROBOTS_CACHE_TTL", "robots_cache_ttl", &d.RobotsCacheTTL},

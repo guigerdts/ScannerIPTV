@@ -27,6 +27,8 @@ type HackerNews struct {
 	maxBytes  int64
 	status    ProviderStatus
 	retry     retryState
+	downloads int
+	parsed    int
 }
 
 type HackerNewsOptions struct {
@@ -58,6 +60,20 @@ func (h *HackerNews) Status() ProviderStatus {
 	return h.status
 }
 func (h *HackerNews) Close() error { return nil }
+
+// Downloads cuenta las respuestas 2xx del endpoint de búsqueda pública.
+func (h *HackerNews) Downloads() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.downloads
+}
+
+// DocsParsed cuenta las respuestas JSON interpretadas correctamente.
+func (h *HackerNews) DocsParsed() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.parsed
+}
 
 type hnResponse struct {
 	Hits []struct {
@@ -115,6 +131,9 @@ func (h *HackerNews) Search(ctx context.Context, q Query, page Page) (ResultPage
 		h.degrade()
 		return ResultPage{StopReason: "provider_error"}, err
 	}
+	h.mu.Lock()
+	h.downloads++
+	h.mu.Unlock()
 	defer resp.Body.Close()
 	body, rerr := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if rerr != nil {
@@ -130,6 +149,9 @@ func (h *HackerNews) Search(ctx context.Context, q Query, page Page) (ResultPage
 		h.degrade()
 		return ResultPage{StopReason: "json.invalid"}, NewError(contract.ClassFormat, "provider", "json.invalid", false, "respuesta no interpretable", nil)
 	}
+	h.mu.Lock()
+	h.parsed++
+	h.mu.Unlock()
 	queryID := q.ID
 	if queryID == "" {
 		queryID = QueryIDFor(h.id, q)
@@ -186,7 +208,7 @@ func hnStatusError(resp *contract.FetchResponse) error {
 		return NewError(contract.ClassAuth, "provider", "access.forbidden", false, "acceso no autorizado", nil)
 	}
 	if resp.Status >= 500 {
-		return NewError(contract.ClassInternal, "provider", fmt.Sprintf("http.%d", resp.Status), true, "error del servidor", nil)
+		return NewError(contract.ClassHTTPStatus, "provider", fmt.Sprintf("http.%d", resp.Status), true, "error del servidor", nil)
 	}
 	if resp.Status >= 400 {
 		return NewError(contract.ClassHTTPStatus, "provider", fmt.Sprintf("http.%d", resp.Status), false, "respuesta no 2xx", nil)

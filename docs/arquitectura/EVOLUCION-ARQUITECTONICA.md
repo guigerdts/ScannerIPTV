@@ -15,7 +15,11 @@ ScannerIPTV es un sistema autónomo de descubrimiento y validación técnica de 
 
 - Validación multimedia escalonada **L0–L5**, con L5 medido por parser propio (`internal/contract/contract.go`, `internal/app/validator.go`, `internal/media/advance.go`).
 - **Nueve estados** de canal y política de exportación **D5** (por defecto solo `FUNCIONAL`; `--include-warnings` admite `FUNCIONAL CON ADVERTENCIAS`; `--strict` lo excluye) (`internal/contract/contract.go`, `internal/classify/classify.go`).
-- **Motor de descubrimiento autónomo** con proveedores GitHub y GitLab, consultas deterministas, crawler acotado con `robots.txt`, BFS, *frontier* persistente y procedencia redactada (`internal/discovery/`).
+- **Motor de descubrimiento autónomo** con registro de capacidades de seis adaptadores (`github`, `gitlab`,
+  `hn`, `iptvindex`, `webindex`, `websearch`), consultas deterministas, crawler acotado con `robots.txt`,
+  BFS, *frontier* persistente y procedencia redactada (`internal/discovery/`). La lista fija de proveedores
+  dejó de ser fuente de verdad: el registro y la disponibilidad declarada definen el universo y la
+  ejecución (v0.5.0, publicada el 2026-12-24).
 - **Transporte con guarda SSRF** en el dial y por redirección, cabeceras entre orígenes saneadas, límites de bytes y publicación M3U atómica (`internal/transport/`, `internal/urlutil/`, `internal/atomicfile/`, `internal/app/app.go`).
 - **EPG auxiliar XMLTV** implementado como parser en flujo, usado únicamente para la advertencia de metadatos `meta.no_epg_match` (`internal/epg/epg.go`, `internal/app/app.go`).
 
@@ -78,7 +82,17 @@ También es verificable lo que **no existe**:
 
 - El paquete `internal/discovery` declara siete ejes de estado independientes (`AxisCandidateAdmission`, `AxisCrawlTask`, `AxisCatalogExtraction`, `AxisChannelIdentify`, `AxisExport`, `AxisSourceProcessing`; `internal/discovery/discovery.go:8-16`) y no redeclara `contract.State`. `SourceProcessingState` es derivado (`ProjectB`) y no se persiste.
 - `Run` (`internal/discovery/run.go:224`) orquesta la corrida: proveedores ordenados, alta de directorio `<state_dir>/<run_id>`, `run.json` con `RunConfig` y semilla de backoff, apertura de frontier y procedencia, crawler acotado, consultas y BFS.
-- **Proveedores:** `github` y `gitlab` son la lista cerrada de proveedores declarados (`internal/config/discovery.go`, `declaredProviders`), sin credenciales. El motor de consultas es determinista y configurable por `discovery.seeds` (`internal/config/discovery.go:32-76`, `internal/discovery/queries.go`).
+- **Proveedores:** el registro de capacidades (`internal/discovery/registry.go`, `BuildAll`/`Build`) es la
+  única autoridad del universo de adaptadores. En v0.5.0 se registran seis: `github`, `gitlab`
+  y `hn` (búsqueda/API pública), `iptvindex` (índice público canónico `iptv-org`) y `webindex`/`websearch`
+  (requieren `discovery.web_indexes` o `discovery.web_search_url` y quedan `configuration_required` si
+  faltan). `discovery.providers` es solo una acotación opcional; no hay lista fija por defecto. Cada
+  adaptador declara disponibilidad (`ready`, `ready_with_configuration`, `configuration_required`,
+  `credentials_required`, `temporarily_unavailable`, `unsupported`), requisitos, capacidades y métricas
+  físicas (`downloads`, `processed_documents`). El run publica ocho métricas separadas y `WebIndex` deduplica
+  descarga/extracción por URL de índice. El motor de consultas es determinista y configurable por
+  `discovery.seeds` (`internal/config/discovery.go`, `internal/discovery/queries.go`, `webindex.go`,
+  `capability_test.go`).
 - **Frontier:** `internal/discovery/frontier.go` implementa un almacén append-only en `frontier.jsonl` con snapshot `frontier.snapshot.json`, snapshot previo y compactación, `ConfigDigest` (línea 75), `TaskID` determinista (línea 113), `OpenFrontier` (190), `Enqueue` (544), `Compact` (429), `replayLog` (452) y recuperación (516). Persiste `task_id`, estado G (`CrawlState`), profundidad, intentos, motivo, huella y forma redactada de la URL; no escribe URLs completas en los artefactos de discovery (D6).
 - **Procedencia:** `internal/discovery/provenance.go` mantiene `provenance.jsonl` (línea 18) con `ProvenanceRecord` (123), `ReferenceEdge` (236), `CheckLineage` (269), `ChannelKey` (283), `BodyFingerprint` (288), apertura/replay (341, 380), `MarkExported` con requisito de rename confirmado (502, `ErrExportBeforeCommit`). Los límites de evidencia acotada están en las líneas 21-24.
 - **Ingesta y extracción:** `internal/discovery/crawler.go` (518 líneas), `robots.go` (179), `extract.go`, `ingest.go` (86), `repository.go` (expansión de árbol de repositorio) y `provider.go`/`providerretry.go`. Los documentos extraen referencias y canales; las fuentes se proyectan al mismo validador (`app.Run`, `Options.Channels`).

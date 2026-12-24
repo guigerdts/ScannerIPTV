@@ -122,6 +122,16 @@ func TestIndexChannelValidatesAndExports(t *testing.T) {
 				StateCounts map[string]int `json:"state_counts"`
 			} `json:"validation"`
 		} `json:"summary"`
+		Metrics struct {
+			QueriesExecuted   int `json:"queries_executed"`
+			PhysicalDownloads int `json:"physical_downloads"`
+			DocumentsHandled  int `json:"processed_documents"`
+			UniqueSources     int `json:"unique_sources"`
+			ExtractedChannels int `json:"extracted_channels"`
+			UniqueChannels    int `json:"unique_channels"`
+			ValidatedChannels int `json:"validated_channels"`
+			ExportedChannels  int `json:"exported_channels"`
+		} `json:"metrics"`
 	}
 	if err := json.Unmarshal(data, &rep); err != nil {
 		t.Fatal(err)
@@ -134,6 +144,12 @@ func TestIndexChannelValidatesAndExports(t *testing.T) {
 	}
 	if rep.Summary.Validation.StateCounts["functional"] != 1 {
 		t.Fatalf("conteo funcional=%#v, quiero 1", rep.Summary.Validation.StateCounts)
+	}
+	if rep.Metrics.QueriesExecuted != 1 || rep.Metrics.PhysicalDownloads != 1 ||
+		rep.Metrics.DocumentsHandled != 1 || rep.Metrics.UniqueSources != 1 ||
+		rep.Metrics.ExtractedChannels != 2 || rep.Metrics.UniqueChannels != 2 ||
+		rep.Metrics.ValidatedChannels != 2 || rep.Metrics.ExportedChannels != 1 {
+		t.Fatalf("métricas=%#v, quiero 1 consulta/1 descarga/1 documento/1 fuente/2 extraídos/2 únicos/2 validados/1 exportado", rep.Metrics)
 	}
 	// El resumen de CLI no contradice al report.json ni al M3U exportado.
 	for _, want := range []string{"1 fuentes, 2 canales (2 extraídos)", "validación: 2 canales, 1 exportables"} {

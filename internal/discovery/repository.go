@@ -235,6 +235,9 @@ func (g *GitHub) ListRepository(ctx context.Context, ref RepositoryRef, limits T
 		return nil, NewError(contract.ClassFormat, "provider", "json.invalid", false,
 			"árbol del repositorio no interpretable", nil)
 	}
+	g.mu.Lock()
+	g.parsed++
+	g.mu.Unlock()
 	blobs := make([]repositoryBlob, 0, len(parsed.Tree))
 	for _, t := range parsed.Tree {
 		if t.Type == "blob" {
@@ -318,6 +321,9 @@ func (g *GitLab) ListRepository(ctx context.Context, ref RepositoryRef, limits T
 			return nil, NewError(contract.ClassFormat, "provider", "json.invalid", false,
 				"árbol del repositorio no interpretable", nil)
 		}
+		g.mu.Lock()
+		g.parsed++
+		g.mu.Unlock()
 		for _, e := range entries {
 			if e.Type == "blob" {
 				blobs = append(blobs, repositoryBlob{Path: e.Path, Size: e.Size, SizeKnown: e.Size > 0})

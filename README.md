@@ -16,7 +16,7 @@ URLs y no interpreta diagnósticos: ejecuta el scanner y recibe el archivo final
 
 | | |
 |---|---|
-| Estado | **v0.4.1 publicada** (`6e786e16…`, tag `v0.4.1`) · Fase 0 cerrada y ratificada · Fase 1 aprobada el 2026-12-13 · Fase 1 bis aprobada el 2026-12-14 · correcciones T1.1–T9.2 cerradas y auditadas · descubrimiento, validación, catálogo y exportación verificados en corrida real · N-04 diferido no bloqueante |
+| Estado | **v0.5.0 publicada** (tag `v0.5.0`, 2026-12-24) · Fase 0 cerrada y ratificada · Fase 1 aprobada el 2026-12-13 · Fase 1 bis aprobada el 2026-12-14 · correcciones T1.1–T9.2 cerradas y auditadas · descubrimiento, validación, catálogo y exportación verificados en corrida real · **v0.5.0: registro autónomo de capacidades** · v0.4.2 publicada previamente (identificación de versión) · N-04 diferido no bloqueante |
 | Entorno objetivo | Ubuntu (aarch64) dentro de Termux, ejecución local |
 | Documento normativo | [`SPEC.md`](./SPEC.md) — **v2**, descubrimiento autónomo como núcleo |
 | Versión normativa anterior | [`docs/historico/SPEC-v1-original-2026-12-13.md`](docs/historico/SPEC-v1-original-2026-12-13.md) — v1 verbatim, sha256 `6da42f65…3790` |
@@ -56,6 +56,17 @@ Estado real, sin ambigüedad:
   [`docs/operatividad/2026-12-15-informe-operatividad-descubrimiento.md`](docs/operatividad/2026-12-15-informe-operatividad-descubrimiento.md);
   el estado vigente y las limitaciones están en
   [`docs/operatividad/2026-12-15-bloqueos-externos.md`](docs/operatividad/2026-12-15-bloqueos-externos.md).
+- **Registro autónomo de capacidades (v0.5.0, publicada el 2026-12-24):** el
+  descubrimiento dejó de usar una lista fija de proveedores. El registro (`internal/discovery/registry.go`)
+  enumera los seis adaptadores (`github`, `gitlab`, `hn`, `iptvindex`, `webindex`, `websearch`), evalúa su
+  disponibilidad (`ready`, `ready_with_configuration`, `configuration_required`, `credentials_required`,
+  `temporarily_unavailable`, `unsupported`), inicializa y ejecuta los operativos y reporta el requisito
+  exacto de los que no lo son. `iptvindex` usa el índice público canónico sin configuración y deduplica su
+  descarga por URL de índice; `webindex` y `websearch` se activan declarando `discovery.web_indexes` o
+  `discovery.web_search_url`. El informe separa ocho métricas (`queries_executed`, `physical_downloads`,
+  `processed_documents`, `unique_sources`, `extracted_channels`, `unique_channels`, `validated_channels`,
+  `exported_channels`). Evidencia real del 2026-12-23 en
+  [`docs/operatividad/2026-12-23-registro-autonomo-capacidades.md`](docs/operatividad/2026-12-23-registro-autonomo-capacidades.md).
 - **Variabilidad de fuentes públicas:** la disponibilidad de los canales cambia entre corridas; `unstable` no
   se exporta. El tope `max_channels` es first-come y el informe expone extraídos frente a entregados.
 - **Responsabilidad del usuario:** ScannerIPTV informa y valida técnicamente; no certifica titularidad,
@@ -789,9 +800,12 @@ Ninguno se marca sin evidencia reproducible. La evidencia citada es la suite loc
 
 ### 15.1 Criterios de descubrimiento (v2)
 
-- [x] **A-D1 Descubrimiento real — CUMPLIDO (informe 2026-12-15).** 24 consultas reales con 2 proveedores
-  (`github`, `gitlab`), sin `--input` ni mock. Evidencia:
-  `docs/operatividad/2026-12-15-informe-operatividad-descubrimiento.md`.
+- [x] **A-D1 Descubrimiento real — CUMPLIDO (informe 2026-12-15; reconfirmado con registro autónomo 2026-12-23, publicado en v0.5.0).**
+  24 consultas reales con 2 proveedores (`github`, `gitlab`), sin `--input` ni mock. Evidencia:
+  `docs/operatividad/2026-12-15-informe-operatividad-descubrimiento.md`. El 2026-12-23 una corrida real sin
+  lista de proveedores ejecutó automáticamente los cuatro adaptadores `ready` (`github`, `gitlab`, `hn`,
+  `iptvindex`), reportó `webindex`/`websearch` como `configuration_required` con su requisito exacto y separó
+  las ocho métricas: `docs/operatividad/2026-12-23-registro-autonomo-capacidades.md`.
 - [x] A-D2 Expande referencias hasta el límite y se detiene con motivo registrado — `discardByLimit` y
   pruebas de cotas en `internal/discovery` (`TestRunMaxDepthRecordsOmittedReferences`,
   `TestRunMaxCandidatesRecordsRemainingCandidates`, `TestRunTruncationDetailIsBoundedWithSummary`). Cierre
@@ -807,7 +821,9 @@ Ninguno se marca sin evidencia reproducible. La evidencia citada es la suite loc
   `TestRunProvenanceWithoutRightsIsTraceable`. Cierre `ACCEPTED_AND_IMPLEMENTED`.
 - [x] A-D6 Solo exporta canales descubiertos con L5 bajo D5 — OBSERVADO en corrida real (solo `functional` exportado)
 - [x] **A-D7 Extracción real — CUMPLIDO (informe 2026-12-15).** 2291 canales extraídos de fuentes
-  descubiertas (`Free-TV/IPTV/playlist.m3u8` y documentos vecinos), con URL íntegra.
+  descubiertas (`Free-TV/IPTV/playlist.m3u8` y documentos vecinos), con URL íntegra. El 2026-12-23 el índice
+  público canónico descubierto `iptvindex` aportó 11 454 canales extraídos (11 453 únicos) con una sola
+  descarga física y un solo documento procesado; ver el informe 2026-12-23.
 - [x] **A-D8 Validación multimedia real — CUMPLIDO (informe 2026-12-15).** Canales con `advance.ok` (L5) sobre
   fuentes descubiertas en dos corridas; la variabilidad de liveness se documenta como limitación del dominio.
 - [x] **Responsabilidad del usuario** — advertencia oficial en `internal/cli/notice.go` y en este README; la
@@ -879,7 +895,7 @@ explícito, sin implementar por conjetura y sin bloquear el cierre.
 
 | Uso | Comando |
 |---|---|
-| Compilar | `make build` (`CGO_ENABLED=$(CGO_ENABLED) go build $(BUILD_FLAGS) -o bin/iptvscan ./cmd/iptvscan`). Si HEAD tiene tag exacto `vX.Y.Z`, inyecta `X.Y.Z` con `-ldflags -X scanneriptv/internal/cli.buildVersion=...`; sin tag usa `0.4.2-dev`. Conserva `-trimpath` y no depende de `-buildvcs`. `BUILD_VERSION=...` permite probar la inyección sin crear tags. |
+| Compilar | `make build` (`CGO_ENABLED=$(CGO_ENABLED) go build $(BUILD_FLAGS) -o bin/iptvscan ./cmd/iptvscan`). Si HEAD tiene tag exacto `vX.Y.Z`, inyecta `X.Y.Z` con `-ldflags -X scanneriptv/internal/cli.buildVersion=...`; sin tag usa `0.5.0-dev`. Conserva `-trimpath` y no depende de `-buildvcs`. `BUILD_VERSION=...` permite probar la inyección sin crear tags. |
 | Suite completa | `make test` (`CGO_ENABLED=0 go test ./...`) |
 | Un paquete | `CGO_ENABLED=0 go test ./internal/app/... -count=1` |
 | Una prueba | `CGO_ENABLED=0 go test ./internal/transport/... -run TestMaxRedirectsExactBoundary -count=1 -v` |
@@ -892,8 +908,8 @@ explícito, sin implementar por conjetura y sin bloquear el cierre.
 **Identificación de versión (defecto v0.4.1 → corrección v0.4.2):** v0.4.1 publicó un literal
 hardcodeado `"iptvscan 0.4.0"` en `internal/cli/cli.go`, que afectaba a `iptvscan version`, journal,
 metadatos y User-Agent (`iptvscan/iptvscan 0.4.0`). Desde v0.4.2 la única fuente es
-`internal/cli/version.go`: `buildVersion` (`0.4.2-dev` por defecto, inyectable por `-ldflags -X`),
-`discovery.Product` (`"iptvscan"`) y `discovery.UserAgent(Version())` → `iptvscan/0.4.2`. Los esquemas
+`internal/cli/version.go`: `buildVersion` (`0.5.0-dev` por defecto, inyectable por `-ldflags -X`),
+`discovery.Product` (`"iptvscan"`) y `discovery.UserAgent(Version())` → `iptvscan/0.5.0` en builds con tag v0.5.0. Los esquemas
 `reportVersion`, `frontierVersion` y `runCountersVersion` siguen en `1`, independientes de la versión.
 
 ### 19.2 Riesgos residuales conocidos de Fase 2
@@ -994,6 +1010,34 @@ diseño. `BenchmarkParseLargePlaylist` y `BenchmarkVerifyOutput` se conservan si
 - **Responsabilidad del usuario.** ScannerIPTV no certifica titularidad, licencias ni autorización legal de
   las listas públicas. La exportación se rige solo por D5/L5; el usuario verifica las leyes y condiciones de
   sus proveedores antes de usar o redistribuir el resultado.
+
+### 19.5 Registro autónomo de capacidades (v0.5.0, publicada 2026-12-24)
+
+Publicado en `v0.5.0` sobre la base `v0.4.2` (`8580471`), sin modificar las releases anteriores. Sustituye
+la lista fija de proveedores por un registro de capacidades:
+
+- **Universo por registro:** `BuildAll` enumera todo adaptador registrado; `discovery.providers` vacío
+  significa «todos» y solo una lista explícita acota. No hay `DefaultProviders` ni lista fija.
+- **Inventario y disponibilidad:** cada adaptador declara `Availability()` y `Requirements()`; el run
+  conserva en `report.json` todos los proveedores (también los no operativos) con capacidades, estado,
+  requisitos, `executed`, descargas, documentos y error de inicialización. `webindex` y `websearch` quedan
+  `configuration_required` sin `discovery.web_indexes`/`discovery.web_search_url` y
+  `ready_with_configuration` cuando se declaran; no se inventan URLs.
+- **Ejecución coordinada e independiente:** los operativos se ejecutan; un fallo o `quota_exhausted` corta
+  solo las consultas restantes de ese proveedor. `iptvindex` usa el índice público canónico
+  `https://iptv-org.github.io/iptv/index.m3u` y `WebIndex` cachea por URL (una descarga física y un documento
+  procesado aunque varias consultas generadas reutilicen el índice).
+- **Ocho métricas:** `queries_executed`, `physical_downloads`, `processed_documents`, `unique_sources`,
+  `extracted_channels`, `unique_channels`, `validated_channels`, `exported_channels`, más contadores por
+  proveedor y procedencia conservada.
+- **Evidencia:** corrida real del 2026-12-23 con los seis adaptadores registrados y pruebas
+  `IPTVSCAN_REAL_NETWORK=1` (GitHub, GitLab, Hacker News, índice público): ver
+  [`docs/operatividad/2026-12-23-registro-autonomo-capacidades.md`](docs/operatividad/2026-12-23-registro-autonomo-capacidades.md).
+  Las pruebas locales cubren registro, disponibilidad, requisitos, continuidad por cuota, deduplicación,
+  crawler alimentado por mecanismos distintos y exportación; no sustituyen la evidencia real.
+- **Publicación:** release oficial `https://github.com/guigerdts/ScannerIPTV/releases/tag/v0.5.0`, commit y
+tag anotado `v0.5.0`; build con `CGO_ENABLED=0`, `go vet`, `gofmt`, `git diff --check`, suite completa y GGA
+aprobados. N-04 continúa PENDING hasta una ejecución válida de `go test -race`.
 
 ## 20. Producto ampliado — índice, salud, EPG y exportación
 

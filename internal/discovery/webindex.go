@@ -38,7 +38,24 @@ type WebIndex struct {
 	retry     retryState
 	now       func() time.Time
 	robots    map[string]cachedRobots
+	robotsTTL time.Duration
 	exhausted bool
+	// Requisito de activación que este adaptador declara en el inventario.
+	requirementKey         string
+	requirementDescription string
+	readyWithConfiguration bool
+	// Caché por corrida: una descarga física se reutiliza entre consultas del
+	// mismo índice; el documento procesado se cuenta por separado.
+	docCache  map[string]cachedIndexDocument
+	extCache  map[string]ExtractionResult
+	downloads int
+	processed int
+}
+
+type cachedIndexDocument struct {
+	body        []byte
+	contentType string
+	finalURL    string
 }
 
 type cachedRobots struct {
@@ -63,6 +80,13 @@ type WebIndexOptions struct {
 	Settings            ProviderSettings
 	AllowedContentTypes []string
 	Now                 func() time.Time
+	// RequirementKey y RequirementDescription explicitan el requisito de
+	// activación que se reporta en el inventario cuando falta configuración.
+	RequirementKey         string
+	RequirementDescription string
+	// ReadyWithConfiguration indica que el adaptador opera solo porque el
+	// operador aportó configuración (webindex/websearch).
+	ReadyWithConfiguration bool
 }
 
 func NewWebIndex(opt WebIndexOptions) *WebIndex {
@@ -80,12 +104,95 @@ func NewWebIndex(opt WebIndexOptions) *WebIndex {
 	if len(opt.Indexes) > 0 || opt.SearchTemplate != "" {
 		status = StatusEnabled
 	}
+	reqKey := opt.RequirementKey
+	reqDesc := opt.RequirementDescription
+	if reqKey == "" {
+		switch opt.ID {
+		case "webindex":
+			reqKey = "discovery.web_indexes"
+			if reqDesc == "" {
+				reqDesc = "lista de URLs http(s) de índices, directorios, catálogos, blogs, foros o documentos públicos autorizados"
+			}
+		case "websearch":
+			reqKey = "discovery.web_search_url"
+			if reqDesc == "" {
+				reqDesc = "URL http(s) de un endpoint de búsqueda autorizado con marcadores {q} y opcionalmente {page}"
+			}
+		}
+	}
+	readyWithConfig := opt.ReadyWithConfiguration || opt.ID == "webindex" || opt.ID == "websearch"
+	robotsTTL := opt.Settings.RobotsCacheTTL
+	if robotsTTL <= 0 {
+		robotsTTL = DefaultRobotsTTL
+	}
 	return &WebIndex{
 		id: opt.ID, indexes: append([]string(nil), opt.Indexes...), searchTpl: opt.SearchTemplate,
 		cap: cap, allowed: append([]string(nil), opt.AllowedContentTypes...), fetcher: opt.Fetcher,
 		userAgent: opt.UserAgent, maxBytes: opt.MaxBytes, status: status,
 		retry: newRetryState(opt.Settings), now: opt.Now, robots: map[string]cachedRobots{},
+		robotsTTL:      robotsTTL,
+		requirementKey: reqKey, requirementDescription: reqDesc,
+		readyWithConfiguration: readyWithConfig,
+		docCache:               map[string]cachedIndexDocument{}, extCache: map[string]ExtractionResult{},
 	}
+}
+
+// Requirements declara el requisito exacto de activación. Aunque esté satisfecho
+// se conserva visible en el inventario; si falta, nunca se presenta operativo.
+// Un adaptador con endpoint público canónico (iptvindex) no declara requisito.
+func (w *WebIndex) Requirements() []Requirement {
+	satisfied := len(w.indexes) > 0 || w.searchTpl != ""
+	if w.requirementKey == "" {
+		return nil
+	}
+	return []Requirement{{
+		Kind:        RequirementKindConfiguration,
+		Key:         w.requirementKey,
+		Description: w.requirementDescription,
+		Satisfied:   satisfied,
+	}}
+}
+
+// Availability evalúa la disponibilidad de inventario antes de ejecutar.
+func (w *WebIndex) Availability() AvailabilityState {
+	req := w.Requirements()
+	if len(req) > 0 && !req[0].Satisfied {
+		return AvailabilityConfigurationRequired
+	}
+	w.mu.Lock()
+	status := w.status
+	w.mu.Unlock()
+	switch status {
+	case StatusEnabled:
+		if w.readyWithConfiguration {
+			return AvailabilityReadyWithConfiguration
+		}
+		return AvailabilityReady
+	case StatusDegraded:
+		return AvailabilityTemporarilyUnavailable
+	case StatusUnavailable:
+		return AvailabilityTemporarilyUnavailable
+	case StatusDisabled:
+		return AvailabilityUnsupported
+	default:
+		return AvailabilityUnsupported
+	}
+}
+
+// Downloads cuenta las descargas físicas de contenido (no la consulta a
+// robots.txt) realizadas por este adaptador en su vida útil.
+func (w *WebIndex) Downloads() int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.downloads
+}
+
+// DocsParsed cuenta los documentos procesados por el extractor, que
+// pueden ser menos que las consultas cuando la descarga se reutiliza.
+func (w *WebIndex) DocsParsed() int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.processed
 }
 
 func (w *WebIndex) ID() ProviderID              { return w.id }
@@ -156,40 +263,26 @@ func (w *WebIndex) search(ctx context.Context, q Query, page Page) (ResultPage, 
 	if q.Budget.MaxBytes > 0 && q.Budget.MaxBytes < limit {
 		limit = q.Budget.MaxBytes
 	}
-	req := contract.FetchRequest{
-		URL: indexURL, Headers: contract.HTTPHeaders{UserAgent: ua}, MaxBytes: limit,
+	doc, derr := w.fetchIndexDocument(ctx, indexURL, ua, limit)
+	if derr != nil {
+		return ResultPage{StopReason: "provider_error"}, derr
 	}
-	resp, err := doProviderGet(ctx, &w.retry, w.get, req, webStatusError)
-	if err != nil {
-		w.degrade()
-		return ResultPage{StopReason: "provider_error"}, err
-	}
-	defer resp.Body.Close()
-	body, rerr := io.ReadAll(io.LimitReader(resp.Body, limit+1))
-	if rerr != nil {
-		w.degrade()
-		return ResultPage{StopReason: "read_error"}, bodyReadError(rerr)
-	}
+	body := doc.body
 	if int64(len(body)) > limit {
 		w.degrade()
 		return ResultPage{StopReason: "limit.bytes"}, NewError(contract.ClassLimit, "provider", "limit.bytes", false,
 			"índice mayor que el límite configurado", nil)
 	}
-	contentType := resp.Header.Get("Content-Type")
+	contentType := doc.contentType
 	if !contentTypeAllowed(w.allowed, contentType) {
 		return ResultPage{StopReason: "content_type_not_allowed"},
 			NewError(contract.ClassUnsupported, "provider", "content_type.not_allowed", false,
 				fmt.Sprintf("tipo de contenido no permitido: %q", contentType), nil)
 	}
-	base := resp.FinalURL
+	base := doc.finalURL
 	if base == "" {
 		base = indexURL
 	}
-	ext := Extract(ExtractionInput{
-		Body: body, ContentType: resp.Header.Get("Content-Type"), BaseURL: base,
-		Source:           contract.SourceID{Kind: contract.SourceDiscovered, Label: contract.Redact(indexURL), Digest: contract.Fingerprint(indexURL)},
-		MaxDocumentBytes: limit, MaxReferences: firstNonZero(q.PageSize, q.MaxResults, 100),
-	})
 	queryID := q.ID
 	if queryID == "" {
 		queryID = QueryIDFor(w.id, q)
@@ -200,6 +293,21 @@ func (w *WebIndex) search(ctx context.Context, q Query, page Page) (ResultPage, 
 	}
 	if maxRefs <= 0 {
 		maxRefs = 100
+	}
+	extKey := indexURL + "|" + strconv.Itoa(maxRefs) + "|" + strconv.FormatInt(limit, 10)
+	w.mu.Lock()
+	ext, cachedExt := w.extCache[extKey]
+	w.mu.Unlock()
+	if !cachedExt {
+		ext = Extract(ExtractionInput{
+			Body: body, ContentType: contentType, BaseURL: base,
+			Source:           contract.SourceID{Kind: contract.SourceDiscovered, Label: contract.Redact(indexURL), Digest: contract.Fingerprint(indexURL)},
+			MaxDocumentBytes: limit, MaxReferences: maxRefs,
+		})
+		w.mu.Lock()
+		w.extCache[extKey] = ext
+		w.processed++
+		w.mu.Unlock()
 	}
 	cands := make([]Candidate, 0, len(ext.References)+len(ext.Channels))
 	seen := map[string]struct{}{}
@@ -255,6 +363,47 @@ func (w *WebIndex) search(ctx context.Context, q Query, page Page) (ResultPage, 
 	return out, nil
 }
 
+// fetchIndexDocument descarga el índice una sola vez por URL y reutiliza el
+// cuerpo en las siguientes consultas de la misma corrida. Las métricas separan
+// la descarga física de las consultas que la consumen.
+func (w *WebIndex) fetchIndexDocument(ctx context.Context, indexURL, ua string, limit int64) (cachedIndexDocument, error) {
+	w.mu.Lock()
+	if doc, ok := w.docCache[indexURL]; ok {
+		w.mu.Unlock()
+		return doc, nil
+	}
+	w.mu.Unlock()
+	req := contract.FetchRequest{
+		URL: indexURL, Headers: contract.HTTPHeaders{UserAgent: ua}, MaxBytes: limit,
+	}
+	resp, err := doProviderGet(ctx, &w.retry, w.get, req, webStatusError)
+	if err != nil {
+		w.degrade()
+		return cachedIndexDocument{}, err
+	}
+	defer resp.Body.Close()
+	body, rerr := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if rerr != nil {
+		w.degrade()
+		return cachedIndexDocument{}, bodyReadError(rerr)
+	}
+	if int64(len(body)) > limit {
+		w.degrade()
+		return cachedIndexDocument{}, NewError(contract.ClassLimit, "provider", "limit.bytes", false,
+			"índice mayor que el límite configurado", nil)
+	}
+	finalURL := resp.FinalURL
+	if finalURL == "" {
+		finalURL = indexURL
+	}
+	doc := cachedIndexDocument{body: body, contentType: resp.Header.Get("Content-Type"), finalURL: finalURL}
+	w.mu.Lock()
+	w.docCache[indexURL] = doc
+	w.downloads++
+	w.mu.Unlock()
+	return doc, nil
+}
+
 func (w *WebIndex) get(ctx context.Context, req contract.FetchRequest) (*contract.FetchResponse, error) {
 	if d, ok := w.fetcher.(interface {
 		GetDetailed(context.Context, contract.FetchRequest) (*contract.FetchResponse, error)
@@ -282,7 +431,7 @@ func (w *WebIndex) robotsAllows(ctx context.Context, raw string) error {
 	host := u.Scheme + "://" + u.Host
 	w.mu.Lock()
 	cache, ok := w.robots[host]
-	fresh := ok && w.now().Sub(cache.at) < time.Hour
+	fresh := ok && w.now().Sub(cache.at) < w.robotsTTL
 	if ok && !fresh {
 		delete(w.robots, host)
 	}
@@ -291,7 +440,7 @@ func (w *WebIndex) robotsAllows(ctx context.Context, raw string) error {
 		resp, gerr := w.get(ctx, contract.FetchRequest{URL: host + "/robots.txt", Headers: contract.HTTPHeaders{UserAgent: w.userAgent}})
 		var policy *Robots
 		if gerr == nil {
-			data, rerr := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
+			data, rerr := io.ReadAll(io.LimitReader(resp.Body, robotsMaxBytes))
 			_ = resp.Body.Close()
 			if rerr == nil {
 				policy = ParseRobots(data)
@@ -366,7 +515,7 @@ func webStatusError(resp *contract.FetchResponse) error {
 		return NewError(contract.ClassFormat, "provider", "index.not_found", false, "índice no encontrado", nil)
 	}
 	if resp.Status >= 500 {
-		return NewError(contract.ClassInternal, "provider", fmt.Sprintf("http.%d", resp.Status), true, "error del servidor", nil)
+		return NewError(contract.ClassHTTPStatus, "provider", fmt.Sprintf("http.%d", resp.Status), true, "error del servidor", nil)
 	}
 	if resp.Status >= 400 {
 		return NewError(contract.ClassHTTPStatus, "provider", fmt.Sprintf("http.%d", resp.Status), false, "respuesta no 2xx", nil)

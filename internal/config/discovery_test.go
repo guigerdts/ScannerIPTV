@@ -8,11 +8,12 @@ import (
 
 func TestDiscoveryDefaults(t *testing.T) {
 	d := Default().Discovery
-	// Los proveedores públicos sin credenciales nacen declarados para que
-	// `discover` sea autónomo sin configuración; las semillas nacen vacías y el
-	// motor las genera de forma determinista.
-	if len(d.Providers) != 2 || d.Providers[0] != "github" || d.Providers[1] != "gitlab" {
-		t.Fatalf("providers por defecto: %#v", d.Providers)
+	// Sin lista fija de proveedores: vacío significa "todos los adaptadores
+	// registrados". El registro de capacidades decide el universo y cada adaptador
+	// declara su disponibilidad y requisitos. Las semillas nacen vacías y el motor
+	// las genera de forma determinista.
+	if len(d.Providers) != 0 {
+		t.Fatalf("providers por defecto deben estar vacíos (todos los registrados): %#v", d.Providers)
 	}
 	if len(d.Seeds) != 0 {
 		t.Fatalf("seeds deben nacer vacíos: %#v", d.Seeds)
@@ -96,7 +97,7 @@ func TestDiscoveryValidates(t *testing.T) {
 		mutate func(*Discovery)
 		want   string
 	}{
-		{"provider no declarado", func(d *Discovery) { d.Providers = []string{"bogus"} }, "discovery.providers"},
+		{"provider vacío", func(d *Discovery) { d.Providers = []string{" "} }, "discovery.providers"},
 		{"provider duplicado", func(d *Discovery) { d.Providers = []string{"github", "github"} }, "discovery.providers"},
 		{"state_dir vacío", func(d *Discovery) { d.StateDir = " " }, "discovery.state_dir"},
 		{"max_candidates", func(d *Discovery) { d.MaxCandidates = 0 }, "discovery.max_candidates"},
@@ -128,6 +129,9 @@ func TestDiscoveryValidates(t *testing.T) {
 		{"schemes vacío", func(d *Discovery) { d.AllowedSchemes = nil }, "discovery.allowed_schemes"},
 		{"content type ajeno", func(d *Discovery) { d.AllowedContentTypes = []string{"application/pdf"} }, "discovery.allowed_content_types"},
 		{"seeds vacías", func(d *Discovery) { d.Seeds = []string{" "} }, "discovery.seeds"},
+		{"web_indexes inválido", func(d *Discovery) { d.WebIndexes = []string{"ftp://ejemplo.test/indice"} }, "discovery.web_indexes"},
+		{"web_indexes relativo", func(d *Discovery) { d.WebIndexes = []string{"/indice.html"} }, "discovery.web_indexes"},
+		{"web_search_url inválido", func(d *Discovery) { d.WebSearchURL = "ftp://ejemplo.test/buscar?q={q}" }, "discovery.web_search_url"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -157,8 +161,13 @@ func TestDiscoveryAllowsRestrictedSubsets(t *testing.T) {
 func TestApplyDiscoveryEnvPrecedence(t *testing.T) {
 	env := map[string]string{
 		"IPTVSCAN_DISCOVERY_MAX_DOCUMENTS":   "7",
+		"IPTVSCAN_DISCOVERY_PAGE_SIZE":       "12",
+		"IPTVSCAN_DISCOVERY_MAX_PAGES":       "3",
+		"IPTVSCAN_DISCOVERY_STALL_TIMEOUT":   "15s",
 		"IPTVSCAN_DISCOVERY_PROVIDERS":       "github",
 		"IPTVSCAN_DISCOVERY_SEEDS":           "m3u, iptv",
+		"IPTVSCAN_DISCOVERY_WEB_INDEXES":     "https://example.test/a.html, https://example.test/b.html",
+		"IPTVSCAN_DISCOVERY_WEB_SEARCH_URL":  "https://example.test/search?q={q}",
 		"IPTVSCAN_DISCOVERY_RUN_TIMEOUT":     "5m",
 		"IPTVSCAN_DISCOVERY_RETRY_BACKOFF":   `{"base":"2s","factor":3,"jitter":0.1,"cap":"1m"}`,
 		"IPTVSCAN_DISCOVERY_ALLOWED_SCHEMES": "https",
@@ -173,11 +182,23 @@ func TestApplyDiscoveryEnvPrecedence(t *testing.T) {
 	if c.Discovery.MaxDocuments != 7 {
 		t.Fatalf("el entorno debe ganar al archivo: %d", c.Discovery.MaxDocuments)
 	}
+	if c.Discovery.PageSize != 12 || c.Discovery.MaxPages != 3 {
+		t.Fatalf("page_size/max_pages: %d/%d", c.Discovery.PageSize, c.Discovery.MaxPages)
+	}
+	if c.Discovery.StallTimeout.Std() != 15*time.Second {
+		t.Fatalf("stall_timeout: %v", c.Discovery.StallTimeout.Std())
+	}
 	if len(c.Discovery.Providers) != 1 || c.Discovery.Providers[0] != "github" {
 		t.Fatalf("providers: %v", c.Discovery.Providers)
 	}
 	if len(c.Discovery.Seeds) != 2 || c.Discovery.Seeds[1] != "iptv" {
 		t.Fatalf("seeds: %v", c.Discovery.Seeds)
+	}
+	if len(c.Discovery.WebIndexes) != 2 || c.Discovery.WebIndexes[0] != "https://example.test/a.html" {
+		t.Fatalf("web_indexes: %v", c.Discovery.WebIndexes)
+	}
+	if c.Discovery.WebSearchURL != "https://example.test/search?q={q}" {
+		t.Fatalf("web_search_url: %q", c.Discovery.WebSearchURL)
 	}
 	if c.Discovery.RunTimeout.Std() != 5*time.Minute {
 		t.Fatalf("run_timeout: %v", c.Discovery.RunTimeout.Std())

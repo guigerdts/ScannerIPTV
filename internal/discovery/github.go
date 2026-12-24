@@ -32,6 +32,8 @@ type GitHub struct {
 	quota      QuotaState
 	exhausted  bool
 	retry      retryState
+	downloads  int
+	parsed     int
 }
 
 // GitHubOptions configura el proveedor. BaseURL y Fetcher permiten un servidor local
@@ -88,6 +90,20 @@ func (g *GitHub) Status() ProviderStatus {
 
 // Close no mantiene recursos propios.
 func (g *GitHub) Close() error { return nil }
+
+// Downloads cuenta las respuestas 2xx obtenidas de la API o de contenido público.
+func (g *GitHub) Downloads() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.downloads
+}
+
+// DocsParsed cuenta las respuestas JSON interpretadas correctamente.
+func (g *GitHub) DocsParsed() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.parsed
+}
 
 // QuotaExhausted informa si el proveedor agotó su cuota en este run.
 func (g *GitHub) QuotaExhausted() bool {
@@ -180,6 +196,9 @@ func (g *GitHub) SearchRepositories(ctx context.Context, q Query, page Page) (Re
 		return ResultPage{}, NewError(contract.ClassFormat, "provider", "json.invalid", false,
 			"respuesta del proveedor no interpretable", nil)
 	}
+	g.mu.Lock()
+	g.parsed++
+	g.mu.Unlock()
 
 	queryID := q.ID
 	if queryID == "" {
@@ -226,12 +245,21 @@ func (g *GitHub) doGet(ctx context.Context, req contract.FetchRequest) (*contrac
 // fetch usa GetDetailed cuando el transporte lo ofrece (para leer X-RateLimit en
 // respuestas 4xx) y cae a Get en cualquier otro contrato.Fetcher.
 func (g *GitHub) fetch(ctx context.Context, req contract.FetchRequest) (*contract.FetchResponse, error) {
+	var resp *contract.FetchResponse
+	var err error
 	if d, ok := g.fetcher.(interface {
 		GetDetailed(context.Context, contract.FetchRequest) (*contract.FetchResponse, error)
 	}); ok {
-		return d.GetDetailed(ctx, req)
+		resp, err = d.GetDetailed(ctx, req)
+	} else {
+		resp, err = g.fetcher.Get(ctx, req)
 	}
-	return g.fetcher.Get(ctx, req)
+	if err == nil && resp != nil && resp.Status >= 200 && resp.Status < 300 {
+		g.mu.Lock()
+		g.downloads++
+		g.mu.Unlock()
+	}
+	return resp, err
 }
 
 // observeQuota registra límites y agotamiento a partir de las cabeceras oficiales.

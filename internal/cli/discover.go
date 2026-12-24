@@ -50,6 +50,7 @@ func providerSettingsFrom(cfg config.Config) discovery.ProviderSettings {
 		RetryFactor:      d.RetryBackoff.Factor,
 		RetryJitter:      d.RetryBackoff.Jitter,
 		RetryCap:         d.RetryBackoff.Cap.Std(),
+		RobotsCacheTTL:   d.RobotsCacheTTL.Std(),
 	}
 }
 
@@ -78,14 +79,20 @@ func newDiscoverProviders(cfg config.Config, ids []string) ([]discovery.Provider
 		return discovery.NewWebIndex(discovery.WebIndexOptions{
 			ID: id, Indexes: cfg.Discovery.WebIndexes, UserAgent: ua,
 			MaxBytes: cfg.Discovery.MaxWireBytes, Settings: settings,
-			AllowedContentTypes: cfg.Discovery.AllowedContentTypes,
+			AllowedContentTypes:    cfg.Discovery.AllowedContentTypes,
+			RequirementKey:         "discovery.web_indexes",
+			RequirementDescription: "lista de URLs http(s) de índices, directorios, catálogos, blogs, foros o documentos públicos autorizados",
+			ReadyWithConfiguration: true,
 		}), nil
 	})
 	register("websearch", func(id discovery.ProviderID, opt discovery.ProviderOptions) (discovery.Provider, error) {
 		return discovery.NewWebIndex(discovery.WebIndexOptions{
 			ID: id, SearchTemplate: cfg.Discovery.WebSearchURL, UserAgent: ua,
 			MaxBytes: cfg.Discovery.MaxWireBytes, Settings: settings,
-			AllowedContentTypes: cfg.Discovery.AllowedContentTypes,
+			AllowedContentTypes:    cfg.Discovery.AllowedContentTypes,
+			RequirementKey:         "discovery.web_search_url",
+			RequirementDescription: "URL http(s) de un endpoint de búsqueda autorizado con marcadores {q} y opcionalmente {page}",
+			ReadyWithConfiguration: true,
 		}), nil
 	})
 	register("hn", func(id discovery.ProviderID, opt discovery.ProviderOptions) (discovery.Provider, error) {
@@ -94,24 +101,27 @@ func newDiscoverProviders(cfg config.Config, ids []string) ([]discovery.Provider
 		}), nil
 	})
 	register("iptvindex", func(id discovery.ProviderID, opt discovery.ProviderOptions) (discovery.Provider, error) {
-		indexes := cfg.Discovery.WebIndexes
-		if len(indexes) == 0 {
-			indexes = []string{discovery.PublicIPTVIndexURL}
-		}
 		return discovery.NewWebIndex(discovery.WebIndexOptions{
-			ID: id, Indexes: indexes, UserAgent: ua,
+			ID: id, Indexes: []string{discovery.PublicIPTVIndexURL}, UserAgent: ua,
 			MaxBytes: cfg.Discovery.MaxWireBytes, Settings: settings,
 			AllowedContentTypes: append(cfg.Discovery.AllowedContentTypes, "audio/x-mpegurl"),
 		}), nil
 	})
+	opt := discovery.ProviderOptions{
+		Settings: settings, UserAgent: ua, MaxBytes: cfg.Discovery.MaxWireBytes,
+		AllowedContentTypes: cfg.Discovery.AllowedContentTypes,
+	}
+	// Sin acotación explícita, el universo de adaptadores sale del registro: todo
+	// adaptador registrado se construye y evalúa su disponibilidad; nunca hay una
+	// lista fija paralela que decida qué existe.
+	if len(ids) == 0 {
+		return registry.BuildAll(opt), nil
+	}
 	parsed := make([]discovery.ProviderID, 0, len(ids))
 	for _, id := range ids {
 		parsed = append(parsed, discovery.ProviderID(id))
 	}
-	return registry.Build(parsed, discovery.ProviderOptions{
-		Settings: settings, UserAgent: ua, MaxBytes: cfg.Discovery.MaxWireBytes,
-		AllowedContentTypes: cfg.Discovery.AllowedContentTypes,
-	})
+	return registry.Build(parsed, opt)
 }
 
 // runDiscoverWith ejecuta `discover` con dependencias inyectables. Aplica la
@@ -252,6 +262,25 @@ func runDiscoverWith(args []string, stdin io.Reader, stderr io.Writer, deps disc
 			return code
 		}
 	}
+	for _, p := range report.Providers {
+		if p.Availability.Operational() {
+			continue
+		}
+		missing := make([]string, 0, len(p.Requirements))
+		for _, r := range p.Requirements {
+			if !r.Satisfied {
+				missing = append(missing, r.Key+": "+r.Description)
+			}
+		}
+		if p.InitError != "" {
+			missing = append(missing, "init: "+p.InitError)
+		}
+		if len(missing) == 0 {
+			missing = append(missing, "sin requisitos declarados")
+		}
+		fmt.Fprintf(stderr, "proveedor %s: %s (requisitos: %s)\n",
+			p.ID, p.Availability, strings.Join(missing, "; "))
+	}
 	fmt.Fprintf(stderr,
 		"descubrimiento: %d proveedores, %d consultas, %d candidatos, %d repositorios, %d documentos, %d fuentes, %d canales (%d extraídos) → %s\n",
 		report.Totals.Providers, report.Totals.Queries, report.Totals.Candidates,
@@ -294,6 +323,10 @@ func runDiscoverWith(args []string, stdin io.Reader, stderr io.Writer, deps disc
 		Stderr:      stderr,
 	})
 	attachValidationSummary(&report, vrep.Verdicts, observedAt, time.Now())
+	report.Metrics.ValidatedChannels = len(vrep.Verdicts)
+	if vrep.Published {
+		report.Metrics.ExportedChannels = vrep.Exportable
+	}
 	// T6.2: cierra el grafo de procedencia con endpoint/validation/export,
 	// conectado a los canales del informe ya persistido.
 	byFP := map[string]string{}
@@ -303,7 +336,9 @@ func runDiscoverWith(args []string, stdin io.Reader, stderr io.Writer, deps disc
 		}
 	}
 	exported := map[string]bool{}
-	includeWarnings := discoverIncludeWarnings(*includeWarn, cfg)
+	// --strict anula include_warnings en la política de exportación (D5); la
+	// procedencia debe reflejar exactamente lo publicado, no la config cruda.
+	includeWarnings := !*strict && discoverIncludeWarnings(*includeWarn, cfg)
 	for _, v := range vrep.Verdicts {
 		fp := contract.Fingerprint(v.Channel.URL)
 		exported[fp] = vrep.Published && (v.State == contract.StateFunctional ||

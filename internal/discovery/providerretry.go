@@ -38,6 +38,9 @@ type ProviderSettings struct {
 	RetryCap    time.Duration
 	// RetrySeed hace reproducible el jitter en pruebas.
 	RetrySeed int64
+	// RobotsCacheTTL proviene de discovery.robots_cache_ttl; cero usa el default
+	// documentado (DefaultRobotsTTL), nunca un literal en la ruta de producción.
+	RobotsCacheTTL time.Duration
 }
 
 // providerTransportSettings traduce la configuración a los límites del transporte.

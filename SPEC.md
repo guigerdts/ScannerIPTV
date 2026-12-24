@@ -19,8 +19,10 @@ del propietario (2026-12-14).
 - `[BLOQUEADO]` — pendiente de un recurso externo (fuente autorizada, especificación verificable).
 
 > **Regla de honestidad:** ninguna capacidad `[DISEÑADO / NO IMPLEMENTADO]`, `[PARCIAL]` o `[BLOQUEADO]` puede
-> presentarse como terminada. **Estado vigente (2026-12-16):** el descubrimiento autónomo está
-> `[IMPLEMENTADO]` y validado con corridas reales (A-D1, A-D7 y A-D8; ver §22.2 y §31). Las limitaciones
+> presentarse como terminada. **Estado vigente (2026-12-24, v0.5.0 publicada):** el descubrimiento autónomo
+> está `[IMPLEMENTADO]` y validado con corridas reales (A-D1, A-D7 y A-D8; ver §22.2 y §31). El registro de
+> capacidades sin lista fija de proveedores está implementado y verificado en corrida real el 2026-12-23,
+> publicado en `v0.5.0` (`docs/operatividad/2026-12-23-registro-autonomo-capacidades.md`). Las limitaciones
 > subsistentes se enumeran en §31 y en `docs/operatividad/2026-12-15-bloqueos-externos.md`.
 
 ---
@@ -176,6 +178,19 @@ código; APIs públicas de repositorios; páginas web públicas; directorios pú
 autenticación, paginación, límites, estabilidad, términos, restricciones técnicas, dependencias y
 sustituibilidad.
 
+**Enmienda 2026-12-23 (registro de capacidades).** El universo de proveedores es el registro de adaptadores
+(`internal/discovery/registry.go`), nunca una lista fija (`DefaultProviders`). Al iniciar el run se
+descubren todos los adaptadores registrados, se evalúa su disponibilidad (`ready`,
+`ready_with_configuration`, `configuration_required`, `credentials_required`, `temporarily_unavailable`,
+`unsupported`), se inicializan y ejecutan los operativos en coordinación y se reporta el requisito exacto de
+los no operativos sin presentarlos como activos. Los adaptadores registrados son `github`, `gitlab`, `hn`,
+`iptvindex` (`ready`) y `webindex`, `websearch` (`configuration_required` hasta declarar
+`discovery.web_indexes` o `discovery.web_search_url`). `iptvindex` usa el índice público canónico
+`https://iptv-org.github.io/iptv/index.m3u` y deduplica descarga/extracción por URL de índice; el informe
+separa ocho métricas (`queries_executed`, `physical_downloads`, `processed_documents`, `unique_sources`,
+`extracted_channels`, `unique_channels`, `validated_channels`, `exported_channels`) y conserva procedencia.
+No se inventan endpoints ni se declara operativo un mecanismo sin evidencia real.
+
 ### 9.2 Contrato de proveedor (conceptual)
 
 Cada proveedor declara: identificador, nombre, tipo, capacidades, parámetros de consulta, formato de
@@ -183,6 +198,13 @@ resultados, paginación, presupuesto de solicitudes, concurrencia, tiempo máxim
 errores, reintentos, backoff, evidencia, procedencia, reanudación y estado. Un proveedor fallido **no**
 detiene automáticamente al resto; su indisponibilidad se registra y afecta la cobertura de forma
 transparente.
+
+El contrato implementado añade disponibilidad y requisitos explícitos (`AvailabilityState`,
+`RequirementReporter`, `AvailabilityReporter`, `InitErrorReporter`) y contadores físicos por proveedor
+(`Downloads`, `DocsParsed`). Un proveedor no operativo no se ejecuta, conserva su lugar en el inventario del
+run y declara el requisito exacto que falta; uno con requisito satisfecho se reporta como
+`ready_with_configuration` y se ejecuta. La cuota agotada corta solo las consultas restantes de ese
+proveedor.
 
 ### 9.3 Crawler controlado
 
@@ -416,6 +438,11 @@ documentadas; independencia; sin capacidades sin evidencia.
 > adapta a la política de responsabilidad del usuario: se elimina toda compuerta de exportación por falta de
 > declaración de derechos y se conserva la procedencia. A16 (compatibilidad con un reproductor externo) se
 > retira como criterio. Justificación: la orden del propietario del 2026-12-16.
+>
+> **Enmienda 2026-12-23.** A-D1 se reconfirma con una corrida real sin lista fija de proveedores: el registro
+> ejecutó automáticamente `github`, `gitlab`, `hn` e `iptvindex`, reportó `webindex`/`websearch` como
+> `configuration_required` con su requisito exacto y separó las ocho métricas. Evidencia:
+> `docs/operatividad/2026-12-23-registro-autonomo-capacidades.md`. Publicado en `v0.5.0` el 2026-12-24.
 
 - [x] **A-D1 (descubrimiento real).** El Scanner descubre autónomamente al menos una fuente IPTV real
       mediante un **proveedor de descubrimiento real**, sin recibir una lista ni una URL como entrada manual
@@ -475,7 +502,7 @@ Ningún eje se cierra por inferencia de otro. Un resultado de un eje no se prese
 explícito (no hay especificación verificable ni adaptador implementado). No condiciona el cierre del
 producto, no exige muestras ni documentación externa, y no se confunde con un catálogo JSON.
 
-## 23. Plan de fases (estado vigente 2026-12-16; historia en Git)
+## 23. Plan de fases (estado vigente 2026-12-23; historia en Git)
 
 - **Fase 0 (v1) — ratificada.** Entorno, D1–D8, arquitectura, trazabilidad, plan de pruebas.
 - **Fase 0 ampliada — entregada** (`docs/fase-0-ampliada/`, estado histórico de diseño en esos documentos).
@@ -484,6 +511,8 @@ producto, no exige muestras ni documentación externa, y no se confunde con un c
 - **Fases 2–3 (v1) — implementadas y probadas** como validador de fuentes aportadas.
 - **Fases 2 bis y 4 — implementadas y validadas con corridas reales el 2026-12-15** (A-D1, A-D7 y A-D8;
   ver §22.2 y §31).
+- **Registro autónomo de capacidades — implementado, verificado en corrida real el 2026-12-23 y publicado en
+  `v0.5.0` el 2026-12-24** (ver §9.1 y `docs/operatividad/2026-12-23-registro-autonomo-capacidades.md`).
 - **Fase 5 — cierre integral:** `-race` verificado en CI Linux y limitación local `android/arm64`
   documentada (`docs/operatividad/bloqueo-race-arm64.md`).
 
@@ -587,7 +616,8 @@ existente ni a cambiar D5 por conveniencia.
 | Clasificación 9 estados + D5 | `[IMPLEMENTADO]` |
 | Deduplicación de canales | `[IMPLEMENTADO]` |
 | Publicación atómica + journal redactado | `[IMPLEMENTADO]` |
-| Descubrimiento autónomo (proveedores, crawler, frontier) | `[IMPLEMENTADO Y VALIDADO]` (corridas reales 2026-12-15) |
+| Descubrimiento autónomo (proveedores, crawler, frontier) | `[IMPLEMENTADO Y VALIDADO]` (corridas reales 2026-12-15; registro autónomo de capacidades verificado 2026-12-23 y publicado en v0.5.0) |
+| Registro de capacidades y disponibilidad de proveedores | `[IMPLEMENTADO]`: registro como única fuente del universo, seis adaptadores, taxonomía de disponibilidad, requisitos exactos, ocho métricas, deduplicación de índice por URL y evidencia real 2026-12-23 |
 | Extracción de enlaces HTML | `[IMPLEMENTADO]` |
 | Procedencia de descubrimiento | `[IMPLEMENTADO]` (redactada, D6) |
 | Deduplicación de fuentes | `[IMPLEMENTADO]` |

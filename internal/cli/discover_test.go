@@ -482,6 +482,55 @@ func TestDiscoverBuildsWebProviders(t *testing.T) {
 	}
 }
 
+// T2.1: sin lista fija, el registro enumera todos los adaptadores. Los públicos
+// operan sin configuración; los que exigen configuración permanecen visibles con
+// su requisito exacto y nunca se presentan como operativos.
+func TestDiscoverDefaultProvidersAreReady(t *testing.T) {
+	cfg := config.Default()
+	got, err := newDiscoverProviders(cfg, cfg.Discovery.Providers)
+	if err != nil {
+		t.Fatalf("proveedores: %v", err)
+	}
+	if len(got) != 6 {
+		t.Fatalf("proveedores registrados = %d, quiero 6", len(got))
+	}
+	byID := map[string]discovery.Provider{}
+	for _, p := range got {
+		byID[string(p.ID())] = p
+	}
+	for _, id := range []string{"github", "gitlab", "hn", "iptvindex"} {
+		p := byID[id]
+		if p == nil {
+			t.Fatalf("falta proveedor registrado %s", id)
+		}
+		if p.Status() != discovery.StatusEnabled {
+			t.Fatalf("%s no está habilitado por defecto: %s", id, p.Status())
+		}
+		if av := discovery.ProviderAvailability(p); av != discovery.AvailabilityReady {
+			t.Fatalf("%s disponibilidad = %s, quiero ready", id, av)
+		}
+	}
+	for _, id := range []string{"webindex", "websearch"} {
+		p := byID[id]
+		if p == nil {
+			t.Fatalf("falta proveedor registrado %s", id)
+		}
+		if av := discovery.ProviderAvailability(p); av != discovery.AvailabilityConfigurationRequired {
+			t.Fatalf("%s disponibilidad = %s, quiero configuration_required", id, av)
+		}
+		reqs := discovery.ProviderRequirements(p)
+		if len(reqs) == 0 || reqs[0].Satisfied || reqs[0].Description == "" {
+			t.Fatalf("%s requisitos = %#v", id, reqs)
+		}
+	}
+	if !byID["hn"].Capabilities().Has(discovery.CapSearch) {
+		t.Fatalf("hn sin capacidad de búsqueda: %s", byID["hn"].Capabilities())
+	}
+	if !byID["iptvindex"].Capabilities().Has(discovery.CapPublicIndex) {
+		t.Fatalf("iptvindex sin capacidad de índice público: %s", byID["iptvindex"].Capabilities())
+	}
+}
+
 // T2.1: el proveedor de índice público tiene URL canónica sin configuración manual.
 func TestDiscoverBuildsRealWebProviders(t *testing.T) {
 	cfg := config.Default()

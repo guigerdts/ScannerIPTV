@@ -1,7 +1,9 @@
 # 02 — Contrato de proveedores de descubrimiento
 
-**FASE 1 BIS — DISEÑO DE CONTRATOS — NO IMPLEMENTADO.** No existe ningún proveedor implementado. Ningún
-proveedor de este documento está declarado operativo.
+**FASE 1 BIS — CONTRATO IMPLEMENTADO.** El contrato de proveedores está implementado en
+`internal/discovery/` y ejecutado por `iptvscan discover`. El estado operativo de cada mecanismo se
+declara solo con evidencia real (§5.3). Los apartados de diseño se conservan como contrato normativo; las
+precisiones de implementación están marcadas.
 
 ## 1. Forma del contrato
 
@@ -94,9 +96,19 @@ Un proveedor tiene **tres ejes independientes**. Un valor de un eje no implica o
 
 | Eje | Enum | Pregunta que responde | Dónde vive |
 |---|---|---|---|
-| **Registro** | `registered` \| `absent` | ¿Está declarado y listo para instanciarse en este run? | configuración (`discovery.providers`) |
+| **Registro** | `registered` \| `absent` | ¿Está registrado en el registro de capacidades y listo para instanciarse en este run? | registro (`internal/discovery/registry.go`) |
+| **Disponibilidad** | `ready` \| `ready_with_configuration` \| `configuration_required` \| `credentials_required` \| `temporarily_unavailable` \| `unsupported` | ¿Puede operar en este run y, si no, qué requisito falta? | `Availability()` / `RequirementReporter` del proveedor |
 | **Operativo (runtime)** | `ProviderStatus` = `enabled` \| `disabled` \| `degraded` \| `unavailable` | ¿Puede emitir consultas **en este run**? | estado del run |
-| **Capacidad** | `CapabilitySet` (bitset) | ¿Qué interfaces implementa **de hecho**? | configuración, contrastada con la implementación |
+| **Capacidad** | `CapabilitySet` (bitset) | ¿Qué interfaces implementa **de hecho**? | registro, contrastado con la implementación |
+
+**Precisión de implementación (v0.5.0):** el registro es la autoridad del universo de proveedores
+(`BuildAll` enumera todo adaptador registrado). `discovery.providers` ya no contiene una lista fija de
+proveedores por defecto: vacío significa «todos los registrados» y una lista explícita solo acota la
+selección. `AvailabilityState` es la taxonomía de disponibilidad declarada; solo `ready` y
+`ready_with_configuration` son operativos (`Operational()`). Un proveedor no operativo permanece visible en
+el inventario del run (`RunReport.Providers`) con sus requisitos exactos y sin consultas. Un requisito
+satisfecho se sigue reportando (p. ej. `webindex` con `discovery.web_indexes` declarado queda
+`ready_with_configuration`).
 
 **`candidate` no es un estado de ningún eje.** Era un uso coloquial de Fase 0. Un proveedor con contrato pero
 sin código está `absent` en el eje de registro (no se instancia) y su **madurez** se declara aparte:
@@ -165,7 +177,20 @@ Una sola política gobierna **ambas** capas. Configuración: `discovery.retry_ma
 
 ## 5. PR-04 — Proveedores concretos: estado honesto
 
-### 5.1 GitHub (repositorios públicos) — **candidato principal, no operativo**
+**Estado vigente (v0.5.0, publicado 2026-12-24):** el registro de capacidades contiene seis adaptadores
+implementados. Al iniciar un run, todos se descubren, se evalúa su disponibilidad y se inicializan y
+ejecutan los operativos. Los no operativos quedan en el inventario con el requisito exacto que falta.
+
+| Adaptador | Capacidades | Disponibilidad sin configuración | Requisito exacto | Evidencia real |
+|---|---|---|---|---|
+| `github` | `repository` | `ready` | — | Sí (`IPTVSCAN_REAL_NETWORK=1`, 2026-12-23) |
+| `gitlab` | `repository` | `ready` | — | Sí (2026-12-23) |
+| `hn` | `search` | `ready` | — | Sí (2026-12-23) |
+| `iptvindex` | `directory\|document\|public_index` | `ready` | — | Sí (índice público canónico, 2026-12-23) |
+| `webindex` | `directory\|document\|public_index` | `configuration_required` | `discovery.web_indexes` (lista de URLs http(s) declaradas) | Configuración local probada; sin endpoint inventado |
+| `websearch` | `directory\|document\|public_index` | `configuration_required` | `discovery.web_search_url` (URL http(s) con `{q}` y opcional `{page}`) | Contrato y pruebas locales; endpoint debe declararlo el operador |
+
+### 5.1 GitHub (repositorios públicos) — **implementado y verificado con red real**
 
 Evidencia **medida en este entorno** (GET público a `api.github.com/rate_limit`, sin credenciales,
 2026-12-14):
@@ -177,30 +202,63 @@ Evidencia **medida en este entorno** (GET público a `api.github.com/rate_limit`
 | `code_search` | 60 por hora |
 | `graphql` | 0 (requiere autenticación) |
 
-Consecuencias contractuales:
+Consecuencias contractuales, vigentes en el adaptador:
 
-- Es viable **sin credenciales** para búsqueda de repositorios y lectura de archivos públicos dentro del
+- Opera **sin credenciales** para búsqueda de repositorios y lectura de archivos públicos dentro del
   presupuesto del run.
-- `code_search` (buscar dentro del código) tiene 60/hora: **no** sirve como mecanismo primario. Se usa
+- `code_search` (buscar dentro del código) tiene 60/hora: **no** se usa como mecanismo primario. Se usa
   `search/repositories` + lectura de árbol/archivos.
-- El proveedor **debe** respetar `X-RateLimit-Reset` y no reintentar antes del reset.
+- El proveedor respeta `X-RateLimit-Reset` y no reintenta antes del reset; al agotar cuota corta solo sus
+  consultas restantes (`quota_exhausted`) y el resto de proveedores continúa.
 - ToS: se opera dentro de la API pública y sus límites; no se hace scraping de HTML de GitHub.
-- Estado contractual: **contrato listo y sin implementación** (`maturity=specified`, eje de madurez §2.1).
-  No es operativo. Declararlo `operational` exige implementación + prueba real (A-D1). `candidate` **no** es
-  un estado de runtime.
+- Evidencia real 2026-12-23: 5 candidatos, cuota `limit=10 remaining=8`; descargas y documentos
+  contabilizados (`Downloads()`/`DocsParsed()`).
 
-### 5.2 Otros mecanismos evaluados
+### 5.2 GitLab, Hacker News e índice público IPTV — implementados
 
-| Mecanismo | Requisito | Estado |
-|---|---|---|
-| API de búsqueda web genérica | Credencial (key) + ToS por proveedor | **Pendiente no bloqueante**: sin credencial no hay evidencia |
-| Índices públicos de listas IPTV | Sin API estable; disponibilidad variable | **Pendiente**: no se declara soporte |
-| Directorios públicos de páginas | Solo `robots.txt` + ToS | **Contrato listo**, sin proveedor concreto elegido |
-| Repositorios públicos no-GitHub | API propia o HTML público | **Pendiente**: requiere evaluación por proveedor |
+- **`gitlab`**: API pública de GitLab sin token; búsqueda de proyectos y expansión de árbol público.
+  Evidencia real 2026-12-23: 5 candidatos, cuota `limit=500 remaining=499`.
+- **`hn`**: API pública de búsqueda de Algolia (`hn.algolia.com/api/v1/search`) sin credenciales ni
+  scraping HTML. Evidencia real 2026-12-23: 5 candidatos, `downloads=1 docs=1`.
+- **`iptvindex`**: índice público canónico `https://iptv-org.github.io/iptv/index.m3u` (constante
+  `discovery.PublicIPTVIndexURL`) a través del mismo motor de índice que `webindex`. No requiere
+  configuración; es el único endpoint público canónico integrado y está identificado en el código. Evidencia
+  real 2026-12-23: 1 descarga física, 1 documento procesado, 11 451 canales extraídos.
 
-Regla de cierre de PR-04: **resuelto como no bloqueante**. Hay al menos un mecanismo con contrato
-completo y límites verificados (GitHub); los demás quedan como evaluación pendiente y **no** se declaran
-operativos.
+### 5.3 `webindex` y `websearch`: activación por configuración
+
+- **`webindex`** cubre índices, directorios, catálogos, webs, blogs, foros, documentos públicos y archivos
+  publicados mediante una lista declarada `discovery.web_indexes`. Respeta `robots.txt` y `Retry-After`,
+  aplica el transporte con guarda SSRF y los tipos de contenido permitidos, y alimenta el crawler compartido
+  con referencias y canales. Sin `discovery.web_indexes` queda `configuration_required`: no se inventan URLs
+  ni se presenta operativo. Con la lista declarada queda `ready_with_configuration` y se ejecuta.
+- **`websearch`** requiere una plantilla de endpoint de búsqueda autorizado (`discovery.web_search_url`) con
+  `{q}` y opcionalmente `{page}`. Sin ella queda `configuration_required`. No se incrusta un motor de
+  búsqueda no probado ni se afirma funcionamiento sin endpoint declarado.
+- Ambos se registran siempre: un mecanismo que exige configuración sigue visible y declara exactamente qué
+  falta.
+
+### 5.4 Métricas explícitas y deduplicación del índice
+
+`RunReport.Metrics` separa ocho magnitudes: `queries_executed`, `physical_downloads`,
+`processed_documents`, `unique_sources`, `extracted_channels`, `unique_channels`, `validated_channels` y
+`exported_channels`. Cada `ProviderReport` conserva `downloads` y `processed_documents` (JSON) junto con su
+disponibilidad, requisitos, capacidades y error de inicialización si lo hubo.
+
+Defecto corregido: consultas generadas que apuntaban al mismo índice descargaban y procesaban el documento
+varias veces. `WebIndex` mantiene caché por URL de índice (documento y extracción) durante el run, de modo
+que una URL de índice produce una descarga física y un documento procesado aunque varias consultas la
+reutilicen; la procedencia y la consulta que lo originaron se conservan.
+
+### 5.5 Mecanismos públicos sin configuración: alcance declarado
+
+Los mecanismos públicos operativos sin configuración son los cuatro registrados como `ready` (`github`,
+`gitlab`, `hn`, `iptvindex`). No se afirma que motores de búsqueda genéricos, directorios adicionales ni
+índices no evaluados funcionen: requieren endpoint declarado o evidencia real propia. `webindex` y
+`websearch` quedan disponibles para que el operador declare esas fuentes sin cambiar el código.
+
+Regla de cierre de PR-04: los mecanismos implementados y verificados se declaran operativos solo con
+evidencia real (§5); los que exigen configuración se reportan como tales y no se presentan operativos.
 
 ## 6. Cuotas y presupuesto
 

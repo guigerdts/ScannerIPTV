@@ -18,6 +18,7 @@ func TestDefaultsAreValid(t *testing.T) {
 
 func TestCloneCopiesDiscoverySlices(t *testing.T) {
 	c := Default()
+	c.Discovery.Providers = []string{"github"}
 	clone := c.Clone()
 	clone.Discovery.Providers[0] = "mutado"
 	clone.Discovery.Seeds = append(clone.Discovery.Seeds, "semilla")

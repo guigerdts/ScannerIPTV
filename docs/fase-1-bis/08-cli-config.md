@@ -1,8 +1,9 @@
 # 08 — CLI y configuración
 
-**FASE 1 BIS — DISEÑO DE CONTRATOS — NO IMPLEMENTADO.** Los subcomandos y claves de este documento
-**no existen** todavía. `scan`, `xtream` y `version` sí existen (`internal/cli/cli.go:47-70`) y **no
-cambian**.
+**FASE 1 BIS — CONTRATO IMPLEMENTADO (v0.5.0, publicada 2026-12-24).** `discover` está implementado en
+`internal/cli/discover.go`; `scan`, `xtream` y `version` conservan su contrato. Las claves `discovery.*`
+descritas abajo están implementadas y validadas en `internal/config/discovery.go`; la sección §7 registra
+la superficie vigente.
 
 ## 1. PR-06 — Nombres de comandos y claves: **RESUELTO**
 
@@ -67,7 +68,7 @@ Grupo nuevo `discovery.*` (separado de los grupos de validación de F1):
 
 | Clave | Tipo | Default | Estado |
 |---|---|---|---|
-| `discovery.providers` | lista de ids habilitados | vacío | propuesta |
+| `discovery.providers` | lista opcional de ids | vacío = todos los adaptadores registrados | implementado |
 | `discovery.max_candidates` | int | 1000 | propuesta |
 | `discovery.max_depth` | int | 3 | propuesta (`03` §3) |
 | `discovery.max_documents` | int | 500 | propuesta |
@@ -93,6 +94,8 @@ Grupo nuevo `discovery.*` (separado de los grupos de validación de F1):
 | `discovery.robots_cache_ttl` | duración | 1h | propuesta |
 | `discovery.allowed_schemes` | lista | `["http","https"]` | propuesta; **solo restrictivo** (no puede incluir otros esquemas) |
 | `discovery.allowed_content_types` | lista | lista cerrada (§`03` §5) | propuesta; **solo restrictivo** |
+| `discovery.web_indexes` | lista de URLs http(s) | vacío | **implementado (v0.5.0)**: activa `webindex` (índices, directorios, catálogos, blogs, foros, documentos públicos) |
+| `discovery.web_search_url` | URL http(s) plantilla | vacío | **implementado (v0.5.0)**: activa `websearch`; admite `{q}` y opcional `{page}` |
 
 **Claves deliberadamente ausentes**:
 
@@ -116,7 +119,10 @@ Grupo nuevo `discovery.*` (separado de los grupos de validación de F1):
 ## 2. Validación de configuración
 
 - Clave desconocida ⇒ error de configuración, exit `2` (igual que el validador, `internal/config`).
-- `discovery.providers` con un id no declarado ⇒ error de configuración.
+- `discovery.providers` con id vacío o duplicado ⇒ error de configuración. Los ids desconocidos se rechazan
+  al construir el registro (el registro es la fuente del universo de adaptadores).
+- `discovery.web_indexes` y `discovery.web_search_url` exigen URL http(s) absolutas; un valor inválido ⇒
+  error de configuración.
 - `auth=env-var` sin la variable presente ⇒ el proveedor arranca `unavailable`, no aborta el run.
 - `auth=token-file` inexistente ⇒ `unavailable` con `reason=auth_required`.
 - Un proveedor `disabled` en config no se instancia.
@@ -173,7 +179,7 @@ arriba: los completa.
 
 ```
 iptvscan discover [--config <json>]
-                  [--providers github,gitlab | --provider github ...]
+                  [--providers github,gitlab,hn,iptvindex | --provider github ...]
                   [--out <json> | --report <json>]
                   [--export <m3u>]
                   [--dry-run]
@@ -185,8 +191,24 @@ iptvscan discover [--config <json>]
   genera variantes deterministas desde los términos por defecto (`iptv`, `m3u`, `lista iptv`,
   `iptv playlist`, `xtream codes`, `iptv-org`) y sus formatos (`m3u`, `m3u8`, `playlist`), deduplicadas y
   acotadas. Con semillas explícitas se usan literalmente, en orden, sin expansión.
-- **Proveedores por defecto**: `github`, `gitlab`. Ambos públicos, sin credenciales ni scraping; un
-  proveedor caído queda `degraded`/`unavailable` y la corrida continúa.
+- **Registro de capacidades, no lista fija**: al arrancar, `discover` registra los seis adaptadores
+  (`github`, `gitlab`, `hn`, `iptvindex`, `webindex`, `websearch`); sin `discovery.providers` se enumeran y
+  evalúan todos. Cada proveedor reporta su disponibilidad y requisitos:
+  - `ready` (operativos sin configuración): `github`, `gitlab`, `hn`, `iptvindex`.
+  - `configuration_required`: `webindex` sin `discovery.web_indexes` y `websearch` sin
+    `discovery.web_search_url`. Se reportan con el requisito exacto y no se ejecutan.
+  - `ready_with_configuration`: `webindex`/`websearch` con su requisito declarado; se ejecutan.
+  - Un proveedor `disabled`/`degraded`/`unavailable` o con error de inicialización permanece visible en el
+    inventario. Una cuota agotada (`quota_exhausted`) corta solo las consultas restantes de ese proveedor;
+    el resto continúa.
+- **Métricas explícitas**: `report.json` publica `metrics` con `queries_executed`, `physical_downloads`,
+  `processed_documents`, `unique_sources`, `extracted_channels`, `unique_channels`, `validated_channels` y
+  `exported_channels`. Cada proveedor reporta además `downloads`, `processed_documents`, capacidades,
+  disponibilidad, requisitos y error de inicialización. El índice `iptvindex` descarga y procesa su URL una
+  vez por run aunque varias consultas generadas la reutilicen.
+- **Variables de entorno**: `IPTVSCAN_DISCOVERY_WEB_INDEXES` (lista separada por comas) e
+  `IPTVSCAN_DISCOVERY_WEB_SEARCH_URL` siguen la misma precedencia CLI > entorno > archivo > defaults que
+  el resto de claves `IPTVSCAN_DISCOVERY_*`.
 - **BFS real**: un candidato y una referencia extraída siguen el mismo camino (`admit` → `enqueue` →
   `drain` → `fetch` → `consumeDocument`). La frontier es la cola persistente; cada desenlace se registra.
 - **`--resume <run_id>`**: reabre `run.json`, exige que el `config_digest` coincida y reutiliza la semilla de
@@ -209,5 +231,8 @@ pruebas deterministas de concurrencia **no sustituyen** a TSAN. Detalle en
 `docs/operatividad/bloqueo-race-arm64.md`.
 
 Pruebas: `internal/discovery/queries_test.go`, `gitlab_test.go`, `run_test.go` (BFS y reanudación),
-`real_network_test.go` (gated por `IPTVSCAN_REAL_NETWORK=1`), `internal/e2e/autonomous_test.go`
-(sin entrada → proveedor → BFS → L5 → M3U exportado) e `internal/cli/discover_test.go`.
+`capability_test.go` (registro, disponibilidad, requisitos, reanudación por cuota, deduplicación del índice,
+crawler alimentado por mecanismos distintos), `real_network_test.go` (gated por `IPTVSCAN_REAL_NETWORK=1`;
+GitHub, GitLab, Hacker News e índice público), `internal/e2e/autonomous_test.go`
+(sin entrada → proveedor → BFS → L5 → M3U exportado), `internal/e2e/phase041_test.go` (ocho métricas) e
+`internal/cli/discover_test.go`.

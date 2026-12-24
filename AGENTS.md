@@ -77,7 +77,14 @@ inside Termux with no cloud backend of our own.
 - Discovery scope: `SPEC.md` v2 (§1, §5, §9) defines autonomous discovery as the product's core. The engine
   exists in `internal/discovery/` and `iptvscan discover` (tickets `F2B-00`…`F2B-09`, `docs/fase-1-bis/`),
   with local tests and a documented CLI/config contract, validated by authorized real runs on 2026-12-15
-  (A-D1, A-D7, A-D8 met; see `docs/operatividad/2026-12-15-informe-operatividad-descubrimiento.md`). An
+  (A-D1, A-D7, A-D8 met; see `docs/operatividad/2026-12-15-informe-operatividad-descubrimiento.md`). On
+  2026-12-23 the provider model was replaced and released in v0.5.0 (2026-12-24) by an autonomous
+  capability registry: `internal/discovery/registry.go` `BuildAll` is the sole source of the provider
+  universe, there is no fixed provider list, the six registered adapters are `github`, `gitlab`, `hn`,
+  `iptvindex` (`ready`) and `webindex`/`websearch` (`configuration_required` until their config is declared),
+  and each run reports availability, exact requirements, per-provider metrics and the eight aggregate
+  metrics while `WebIndex` deduplicates index download/parse per URL. Real-run evidence for this change is
+  `docs/operatividad/2026-12-23-registro-autonomo-capacidades.md`. An
   authorized real-provider run is still the only valid integration evidence; mock/local servers never count
   as acceptance proof. Public-source liveness varies between runs, so never present a `FUNCIONAL` observation
   as permanent availability. Do not add new dependencies, change executable interfaces, or widen

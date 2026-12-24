@@ -103,13 +103,22 @@ type RunOptions struct {
 	Now       func() time.Time
 }
 
-// ProviderReport resume la participación de un proveedor en la corrida.
+// ProviderReport resume la participación de un proveedor en la corrida e
+// incluye su estado de inventario: disponibilidad, requisitos exactos,
+// inicialización, ejecución y métricas físicas independientes.
 type ProviderReport struct {
-	ID         ProviderID     `json:"id"`
-	Status     ProviderStatus `json:"status"`
-	Queries    int            `json:"queries"`
-	Candidates int            `json:"candidates"`
-	Error      string         `json:"error,omitempty"`
+	ID           ProviderID        `json:"id"`
+	Status       ProviderStatus    `json:"status"`
+	Capabilities string            `json:"capabilities,omitempty"`
+	Availability AvailabilityState `json:"availability,omitempty"`
+	Requirements []Requirement     `json:"requirements,omitempty"`
+	Executed     bool              `json:"executed,omitempty"`
+	Queries      int               `json:"queries"`
+	Candidates   int               `json:"candidates"`
+	Downloads    int               `json:"downloads,omitempty"`
+	DocsParsed   int               `json:"processed_documents,omitempty"`
+	InitError    string            `json:"init_error,omitempty"`
+	Error        string            `json:"error,omitempty"`
 }
 
 // QueryReport describe una consulta efectiva (o prevista en dry-run).
@@ -298,6 +307,20 @@ type ValidationSummary struct {
 	Observations  []ValidationObservationReport `json:"observations,omitempty"`
 }
 
+// MetricsReport separa explícitamente las ocho magnitudes del descubrimiento:
+// consultas ejecutadas, descargas físicas, documentos procesados, fuentes únicas,
+// canales extraídos, canales únicos, canales validados y canales exportados.
+type MetricsReport struct {
+	QueriesExecuted   int `json:"queries_executed"`
+	PhysicalDownloads int `json:"physical_downloads"`
+	DocumentsHandled  int `json:"processed_documents"`
+	UniqueSources     int `json:"unique_sources"`
+	ExtractedChannels int `json:"extracted_channels"`
+	UniqueChannels    int `json:"unique_channels"`
+	ValidatedChannels int `json:"validated_channels"`
+	ExportedChannels  int `json:"exported_channels"`
+}
+
 // RunReport es el informe determinista de la corrida. No contiene credenciales ni
 // URLs completas: todas las URLs pasan por contract.Redact (D6). Los campos
 // ResultModel, Channels, BudgetPhases, Reasons y Summary son aditivos (T1.1–T1.3).
@@ -307,6 +330,7 @@ type RunReport struct {
 	RunID       string            `json:"run_id"`
 	DryRun      bool              `json:"dry_run"`
 	Providers   []ProviderReport  `json:"providers"`
+	Metrics     MetricsReport     `json:"metrics"`
 	Queries     []QueryReport     `json:"queries"`
 	Candidates  []CandidateReport `json:"candidates"`
 	Documents   []DocumentReport  `json:"documents"`
@@ -416,6 +440,7 @@ func Run(ctx context.Context, opt RunOptions) (RunReport, error) {
 	if opt.DryRun {
 		planDryRun(&rep, providers, opt.Seeds)
 		rep.Totals = totalsOf(rep)
+		rep.Metrics = metricsOf(nil, rep)
 		return rep, nil
 	}
 
@@ -574,14 +599,15 @@ func Run(ctx context.Context, opt RunOptions) (RunReport, error) {
 	allowedProviders := 0
 	failedProviders := 0
 	for _, p := range providers {
-		pr := ProviderReport{ID: p.ID(), Status: p.Status()}
-		switch p.Status() {
-		case StatusUnavailable, StatusDisabled:
-			// No se consulta: el run sigue y el motivo queda visible en el estado.
-			rep.Providers = append(rep.Providers, pr)
+		pr := newProviderReport(p)
+		if !pr.Availability.Operational() {
+			// No se consulta: el run sigue y el motivo/requisito queda visible.
+			rep.Providers = append(rep.Providers, finishProviderFor(p, pr, false))
 			continue
 		}
 		allowedProviders++
+		pr.Executed = true
+		providerQuotaExhausted := false
 		providerNode := state.provNode("prov-"+string(p.ID()), SubjectProvider, string(p.ID()), "",
 			p.ID(), "", 0, "", VerdictFollowed, "",
 			map[string]string{"capabilities": p.Capabilities().String(), "status": string(p.Status())})
@@ -590,6 +616,9 @@ func Run(ctx context.Context, opt RunOptions) (RunReport, error) {
 		}
 		providerFailed := false
 		for _, text := range queries {
+			if providerQuotaExhausted {
+				break
+			}
 			if err := runCtx.Err(); err != nil {
 				return finishRun(state, rep, err)
 			}
@@ -687,7 +716,7 @@ func Run(ctx context.Context, opt RunOptions) (RunReport, error) {
 					qr.Partial = true
 				}
 				if err := admitPage(res.Candidates); err != nil {
-					rep.Providers = append(rep.Providers, finishProvider(pr, providerFailed))
+					rep.Providers = append(rep.Providers, finishProviderFor(p, pr, providerFailed))
 					return finishRun(state, rep, err)
 				}
 				// Defecto B: los canales del índice conservan su objeto completo
@@ -748,6 +777,9 @@ func Run(ctx context.Context, opt RunOptions) (RunReport, error) {
 			}
 			state.pagination[pkey] = progress
 			rep.Queries = append(rep.Queries, qr)
+			if qr.StopReason == "quota_exhausted" {
+				providerQuotaExhausted = true
+			}
 		}
 		if providerFailed {
 			failedProviders++
@@ -760,7 +792,7 @@ func Run(ctx context.Context, opt RunOptions) (RunReport, error) {
 				}
 			}
 		}
-		rep.Providers = append(rep.Providers, finishProvider(pr, providerFailed))
+		rep.Providers = append(rep.Providers, finishProviderFor(p, pr, providerFailed))
 	}
 
 	// BFS real: se drena la cola persistente hasta vaciarla o agotar presupuesto.
@@ -785,11 +817,31 @@ func Run(ctx context.Context, opt RunOptions) (RunReport, error) {
 	return rep, nil
 }
 
-// finishProvider garantiza que un proveedor con fallo visible conserve su estado
-// degraded (coherente con la máquina de estados del proveedor).
-func finishProvider(pr ProviderReport, failed bool) ProviderReport {
+// newProviderReport construye el inventario del proveedor antes de ejecutar:
+// disponibilidad derivada, requisitos exactos y error de inicialización si lo hay.
+func newProviderReport(p Provider) ProviderReport {
+	pr := ProviderReport{
+		ID:           p.ID(),
+		Status:       p.Status(),
+		Capabilities: p.Capabilities().String(),
+		Availability: ProviderAvailability(p),
+		Requirements: ProviderRequirements(p),
+	}
+	if ie, ok := p.(InitErrorReporter); ok {
+		pr.InitError = ie.InitError()
+	}
+	return pr
+}
+
+// finishProviderFor garantiza que un proveedor con fallo visible conserve su
+// estado degraded y recoge las métricas físicas independientes del resultado.
+func finishProviderFor(p Provider, pr ProviderReport, failed bool) ProviderReport {
 	if failed && pr.Status == StatusEnabled {
 		pr.Status = StatusDegraded
+	}
+	if pm, ok := p.(ProviderMetrics); ok {
+		pr.Downloads = pm.Downloads()
+		pr.DocsParsed = pm.DocsParsed()
 	}
 	return pr
 }
@@ -803,6 +855,7 @@ func finalizeReport(state *runState, rep RunReport) RunReport {
 	// rep.Documents: se contabilizan aquí para que ChannelsExtracted vs Channels
 	// siga exponiendo el trabajo acotado sin desaparecer del informe.
 	rep.Totals.ChannelsExtracted += state.indexExtracted
+	rep.Metrics = metricsOf(state, rep)
 	rep.BudgetPhases = budgetPhasesOf(state, rep)
 	rep.Reasons = reasonsOf(state, rep)
 	if err := state.saveRunCounters(); err != nil && state.events != nil {
@@ -858,6 +911,43 @@ func totalsOf(rep RunReport) TotalsReport {
 		DepthExceeded:     rep.DepthExceeded,
 		BudgetExhausted:   rep.BudgetExhausted,
 	}
+}
+
+// metricsOf calcula las ocho magnitudes explícitas a partir de contadores ya
+// observados en el run. No confunde consultas con descargas físicas ni canales
+// extraídos con canales únicos.
+func metricsOf(state *runState, rep RunReport) MetricsReport {
+	downloads := 0
+	providerDocs := 0
+	for _, p := range rep.Providers {
+		downloads += p.Downloads
+		providerDocs += p.DocsParsed
+	}
+	if state != nil {
+		downloads += state.crawlDownloads
+	}
+	return MetricsReport{
+		QueriesExecuted:   len(rep.Queries),
+		PhysicalDownloads: downloads,
+		DocumentsHandled:  len(rep.Documents) + providerDocs,
+		UniqueSources:     len(rep.Sources),
+		ExtractedChannels: rep.Totals.ChannelsExtracted,
+		UniqueChannels:    uniqueChannelCount(rep.Channels),
+	}
+}
+
+func uniqueChannelCount(channels []ChannelReport) int {
+	seen := map[string]struct{}{}
+	for _, c := range channels {
+		key := c.Fingerprint
+		if key == "" {
+			key = c.ChannelID
+		}
+		if key != "" {
+			seen[key] = struct{}{}
+		}
+	}
+	return len(seen)
 }
 
 // budgetPhasesOf construye la proyección aditiva de presupuesto por fase (T1.2).
@@ -1012,8 +1102,9 @@ func countChannels(sources []SourceReport) int {
 func planDryRun(rep *RunReport, providers []Provider, seeds []string) {
 	queries := GenerateQueries(seeds, 0)
 	for _, p := range providers {
-		pr := ProviderReport{ID: p.ID(), Status: p.Status()}
-		if p.Status() != StatusUnavailable && p.Status() != StatusDisabled {
+		pr := newProviderReport(p)
+		if pr.Availability.Operational() {
+			pr.Executed = true
 			for _, text := range queries {
 				q := Query{Text: text}
 				q.ID = QueryIDFor(p.ID(), q)
@@ -1021,7 +1112,7 @@ func planDryRun(rep *RunReport, providers []Provider, seeds []string) {
 				pr.Queries++
 			}
 		}
-		rep.Providers = append(rep.Providers, pr)
+		rep.Providers = append(rep.Providers, finishProviderFor(p, pr, false))
 	}
 }
 
@@ -1106,6 +1197,7 @@ type runState struct {
 	activeSum       int64
 	activeSamples   int64
 	repos           int
+	crawlDownloads  int
 	budget          bool
 	limitDetail     map[Reason]int
 	limitOverflow   map[Reason]int
@@ -1679,6 +1771,7 @@ func (s *runState) processFetchResult(ctx context.Context, item queueItem, res C
 	}
 	switch {
 	case res.Document != nil:
+		s.crawlDownloads++
 		return s.consumeDocument(item, res)
 	case res.State == CrawlSkipped:
 		return s.markSkipped(item.taskID, res.Reason)

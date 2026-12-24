@@ -212,6 +212,123 @@ func (s ProviderStatus) Valid() bool {
 	return false
 }
 
+// AvailabilityState es la taxonomía de inventario de un adaptador registrado:
+// si está operativo, si necesita configuración/credenciales o si no está
+// disponible. Status sigue siendo el eje de runtime; Availability es la
+// evaluación previa a ejecutar y nunca presenta como operativo un adaptador
+// al que le falta un requisito.
+type AvailabilityState string
+
+const (
+	AvailabilityReady                  AvailabilityState = "ready"
+	AvailabilityReadyWithConfiguration AvailabilityState = "ready_with_configuration"
+	AvailabilityConfigurationRequired  AvailabilityState = "configuration_required"
+	AvailabilityCredentialsRequired    AvailabilityState = "credentials_required"
+	AvailabilityTemporarilyUnavailable AvailabilityState = "temporarily_unavailable"
+	AvailabilityUnsupported            AvailabilityState = "unsupported"
+)
+
+func (a AvailabilityState) String() string { return string(a) }
+
+// Operational informa si el adaptador puede ejecutarse en este run.
+func (a AvailabilityState) Operational() bool {
+	return a == AvailabilityReady || a == AvailabilityReadyWithConfiguration
+}
+
+// Kind de un requisito de activación.
+const (
+	RequirementKindConfiguration = "configuration"
+	RequirementKindCredentials   = "credentials"
+)
+
+// Requirement describe un requisito de activación exacto y si está satisfecho.
+// Un requisito insatisfecho se reporta siempre; nunca se transforma en operativo.
+type Requirement struct {
+	Kind        string `json:"kind"`
+	Key         string `json:"key"`
+	Description string `json:"description"`
+	Satisfied   bool   `json:"satisfied"`
+}
+
+// RequirementReporter lo implementan los adaptadores que dependen de
+// configuración o credenciales.
+type RequirementReporter interface {
+	Requirements() []Requirement
+}
+
+// AvailabilityReporter lo implementan los adaptadores que distinguen su estado
+// de inventario (por ejemplo Ready vs Ready with configuration).
+type AvailabilityReporter interface {
+	Availability() AvailabilityState
+}
+
+// ProviderMetrics expone los contadores físicos observados por un proveedor:
+// descargas reales y documentos procesados, separados de las consultas.
+type ProviderMetrics interface {
+	Downloads() int
+	DocsParsed() int
+}
+
+// InitErrorReporter expone el error de inicialización de un adaptador que no
+// pudo construirse, para que el informe lo registre sin detener a los demás.
+type InitErrorReporter interface {
+	InitError() string
+}
+
+// ProviderAvailability evalúa la disponibilidad de un proveedor registrado.
+// Un proveedor que no reporta Availability se deriva de Status y Requirements.
+func ProviderAvailability(p Provider) AvailabilityState {
+	if p == nil {
+		return AvailabilityTemporarilyUnavailable
+	}
+	if a, ok := p.(AvailabilityReporter); ok {
+		return a.Availability()
+	}
+	if p.Capabilities() == 0 {
+		return AvailabilityUnsupported
+	}
+	switch p.Status() {
+	case StatusEnabled:
+		return AvailabilityReady
+	case StatusDegraded:
+		return AvailabilityTemporarilyUnavailable
+	case StatusUnavailable:
+		reqs := ProviderRequirements(p)
+		missingConfig, missingCreds := false, false
+		for _, r := range reqs {
+			if r.Satisfied {
+				continue
+			}
+			if r.Kind == RequirementKindCredentials {
+				missingCreds = true
+			} else {
+				missingConfig = true
+			}
+		}
+		if missingCreds {
+			return AvailabilityCredentialsRequired
+		}
+		if missingConfig {
+			return AvailabilityConfigurationRequired
+		}
+		return AvailabilityTemporarilyUnavailable
+	default:
+		return AvailabilityUnsupported
+	}
+}
+
+// ProviderRequirements devuelve una copia de los requisitos reportados.
+func ProviderRequirements(p Provider) []Requirement {
+	if p == nil {
+		return nil
+	}
+	if rr, ok := p.(RequirementReporter); ok {
+		reqs := rr.Requirements()
+		return append([]Requirement(nil), reqs...)
+	}
+	return nil
+}
+
 // CapabilitySet declara qué interfaces implementa de hecho un proveedor.
 type CapabilitySet uint8
 
