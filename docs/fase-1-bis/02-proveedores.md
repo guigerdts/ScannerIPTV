@@ -90,9 +90,9 @@ Fase 0 dejó seis campos con nombre pero sin tipo (`F0A/03:60-72`). Quedan fijad
 | `backoff` | `{base, factor, jitter, cap}` | Default 1 s, 2, ±20 %, 30 s |
 | `provenance_fields` | subconjunto de `{provider_id,query_id,url_raw,rank,page}` | Lo mínimo para reconstruir la cadena |
 
-### 2.1 Tres ejes de estado de un proveedor (nunca se fusionan)
+### 2.1 Cuatro ejes de estado de un proveedor (nunca se fusionan)
 
-Un proveedor tiene **tres ejes independientes**. Un valor de un eje no implica otro.
+Un proveedor tiene **cuatro ejes independientes**. Un valor de un eje no implica otro.
 
 | Eje | Enum | Pregunta que responde | Dónde vive |
 |---|---|---|---|
@@ -223,12 +223,14 @@ Consecuencias contractuales, vigentes en el adaptador:
 - **`iptvindex`**: índice público canónico `https://iptv-org.github.io/iptv/index.m3u` (constante
   `discovery.PublicIPTVIndexURL`) a través del mismo motor de índice que `webindex`. No requiere
   configuración; es el único endpoint público canónico integrado y está identificado en el código. Evidencia
-  real 2026-12-23: 1 descarga física, 1 documento procesado, 11 451 canales extraídos.
+  real 2026-12-23: 1 descarga física, 1 documento procesado, 11 454 canales extraídos (11 453 únicos).
 
 ### 5.3 `webindex` y `websearch`: activación por configuración
 
 - **`webindex`** cubre índices, directorios, catálogos, webs, blogs, foros, documentos públicos y archivos
-  publicados mediante una lista declarada `discovery.web_indexes`. Respeta `robots.txt` y `Retry-After`,
+  publicados mediante una lista declarada `discovery.web_indexes`. Respeta `robots.txt` y `Retry-After`
+  (un `5xx`, `429`, fallo de red o cuerpo ilegible de `robots.txt` se interpreta como «todo prohibido»,
+  RFC 9309 §2.3.1),
   aplica el transporte con guarda SSRF y los tipos de contenido permitidos, y alimenta el crawler compartido
   con referencias y canales. Sin `discovery.web_indexes` queda `configuration_required`: no se inventan URLs
   ni se presenta operativo. Con la lista declarada queda `ready_with_configuration` y se ejecuta.
@@ -244,6 +246,22 @@ Consecuencias contractuales, vigentes en el adaptador:
 `processed_documents`, `unique_sources`, `extracted_channels`, `unique_channels`, `validated_channels` y
 `exported_channels`. Cada `ProviderReport` conserva `downloads` y `processed_documents` (JSON) junto con su
 disponibilidad, requisitos, capacidades y error de inicialización si lo hubo.
+
+**Enmienda v0.5.1 (F-03/F-09, 2026-12-25).** La serialización es aditiva y precisa la semántica:
+
+- `MetricsReport` añade `queries_effective` (consultas que descargan/procesan), `queries_cached`
+  (reutilización de una extracción ya cacheada), `extracted_unique_channels`, `duplicate_channels`,
+  `limited_channels` y `emitted_channels`.
+- `TotalsReport` añade `channels_extracted_unique`, `channels_duplicate` y `channels_limited`;
+  `channels_extracted` conserva el conteo bruto documentado.
+- `ProviderReport` añade `effective_queries`, `cached_queries`, `channels` y `unique_channels`, poblados en
+  `fillProviderMetrics` a partir de los `ChannelReport` del proveedor.
+- `unique_channels` se define como huellas únicas entre todos los registros `ChannelReport` del informe
+  (incluidos `discarded` y `limited`) y coincide con `extracted_unique_channels`; no es el número de
+  exportables.
+- Una extracción de índice se contabiliza **una sola vez por huella** (`runState.indexSeen`), no una vez por
+  consulta/página; solo entonces se acumula `indexExtracted` y se emiten canales. Los duplicados exactos de
+  validación (URL efectiva + headers + `tvg-id`) se validan una vez y reutilizan el veredicto (F-04).
 
 Defecto corregido: consultas generadas que apuntaban al mismo índice descargaban y procesaban el documento
 varias veces. `WebIndex` mantiene caché por URL de índice (documento y extracción) durante el run, de modo

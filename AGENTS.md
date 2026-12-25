@@ -84,7 +84,9 @@ inside Termux with no cloud backend of our own.
   `iptvindex` (`ready`) and `webindex`/`websearch` (`configuration_required` until their config is declared),
   and each run reports availability, exact requirements, per-provider metrics and the eight aggregate
   metrics while `WebIndex` deduplicates index download/parse per URL. Real-run evidence for this change is
-  `docs/operatividad/2026-12-23-registro-autonomo-capacidades.md`. An
+  `docs/operatividad/2026-12-23-registro-autonomo-capacidades.md`. Las correcciones forenses F-01–F-10
+  (v0.5.1, 2026-12-25) están implementadas con pruebas de regresión y documentadas en
+  `docs/operatividad/2026-12-25-correcciones-forenses-f01-f10.md`. An
   authorized real-provider run is still the only valid integration evidence; mock/local servers never count
   as acceptance proof. Public-source liveness varies between runs, so never present a `FUNCIONAL` observation
   as permanent availability. Do not add new dependencies, change executable interfaces, or widen
@@ -122,8 +124,9 @@ source of truth.
 - **Codegraph** — once code exists, index it (`gentle-ai codegraph init --cwd .`) and use it for structure,
   dependency, and impact questions before refactoring. It is not applicable while the repo has no source.
 - **GGA (obligatorio antes de cada commit)** — todo cambio revisable debe pasar por la auditoría de
-  **Gentleman Guardian Angel (`gga run`, hook pre-commit instalado con `gga install`, configurado en `.gga`
-  con `PROVIDER="opencode:opencode/hy4-flash-free"` y `RULES_FILE="AGENTS.md"`)** **antes de ejecutar
+  **Gentleman Guardian Angel (`gga run --no-cache`, configurado en `.gga` con
+  `PROVIDER="opencode:opencode/hy4-flash-free"` y `RULES_FILE="AGENTS.md"`; el hook pre-commit opcional se
+  instala con `gga install`)** **antes de ejecutar
   `git commit`**. La revisión nativa de Gentle AI (`gentle-ai review assess` / `review-integration/v2`) es
   complementaria cuando esté disponible, pero no sustituye al gate `gga`. No se crea el commit si `gga`
   bloquea o falla: se informa el bloqueo y se espera decisión expresa del propietario. N-04 sigue PENDING

@@ -16,7 +16,7 @@ URLs y no interpreta diagnósticos: ejecuta el scanner y recibe el archivo final
 
 | | |
 |---|---|
-| Estado | **v0.5.0 publicada** (tag `v0.5.0`, 2026-12-24) · Fase 0 cerrada y ratificada · Fase 1 aprobada el 2026-12-13 · Fase 1 bis aprobada el 2026-12-14 · correcciones T1.1–T9.2 cerradas y auditadas · descubrimiento, validación, catálogo y exportación verificados en corrida real · **v0.5.0: registro autónomo de capacidades** · v0.4.2 publicada previamente (identificación de versión) · N-04 diferido no bloqueante |
+| Estado | **v0.5.1** (implementación local 2026-12-25; publicación pendiente) · Fase 0 cerrada y ratificada · Fase 1 aprobada el 2026-12-13 · Fase 1 bis aprobada el 2026-12-14 · correcciones T1.1–T9.2 cerradas y auditadas · descubrimiento, validación, catálogo y exportación verificados en corrida real · **v0.5.1: correcciones forenses F-01–F-10** · v0.5.0 publicada previamente (registro autónomo de capacidades) · v0.4.2 publicada previamente (identificación de versión) · N-04 PENDING (`go test -race` en CI Linux sobre el candidato exacto) |
 | Entorno objetivo | Ubuntu (aarch64) dentro de Termux, ejecución local |
 | Documento normativo | [`SPEC.md`](./SPEC.md) — **v2**, descubrimiento autónomo como núcleo |
 | Versión normativa anterior | [`docs/historico/SPEC-v1-original-2026-12-13.md`](docs/historico/SPEC-v1-original-2026-12-13.md) — v1 verbatim, sha256 `6da42f65…3790` |
@@ -407,6 +407,9 @@ Invariantes del M3U publicado:
 
 - Encabezado `#EXTM3U` y entradas `#EXTINF` bien formadas.
 - Exactamente una URL de reproducción por entrada; sin huérfanas, vacías ni truncadas.
+- Nombres y atributos saneados en un único punto (`internal/m3u`): ningún `\r`/`\n` ni carácter de control
+  puede introducir entradas, directivas o URLs adicionales; comillas y barras invertidas se escapan de forma
+  coherente con el parser. Un contenido no serializable de forma segura se rechaza con error explícito.
 - `tvg-id`, `tvg-name`, `tvg-logo`, `group-title` preservados cuando existen.
 - Directivas de transporte preservadas con su entrada (`#EXTVLCOPT`, `#EXTHTTP`, `#EXTGRP`), en su orden
   original y antes de la URL. Las directivas de DRM o descifrado **no** se exportan.
@@ -418,8 +421,11 @@ Invariantes del M3U publicado:
 - UTF-8 válido (la extensión `.m3u` no implica codificación antigua).
 
 **Publicación atómica obligatoria:** escribir temporal → re-parsear con un parser independiente →
-verificar sintaxis, codificación y emparejamiento `#EXTINF`/URL → revalidar según ventana de estabilidad →
-mover a destino. Una lista truncada o inválida nunca se publica como resultado satisfactorio.
+verificar en modo estricto sintaxis, codificación, ausencia de caracteres de control y emparejamiento
+`#EXTINF`/URL → revalidar según ventana de estabilidad → mover a destino. Una lista truncada o inválida
+nunca se publica como resultado satisfactorio. El `rename` atómico es el punto de commit: un fallo posterior
+—por ejemplo al registrar el manifiesto en `exportplan.Publish`— se informa como diagnóstico post-commit
+(`ManifestError`) y nunca convierte una publicación confirmada en error.
 
 **Política de exportación (`D5`, ratificada):** por defecto solo `FUNCIONAL`; `--include-warnings` añade
 `FUNCIONAL CON ADVERTENCIAS`; `--strict` fuerza solo `FUNCIONAL` y anula `export.include_warnings` de la
@@ -430,7 +436,10 @@ configuración; ambos flags juntos son error de uso (salida `2`). Ningún flag e
 **Corrida parcial:** si alguna fuente falla como unidad o queda truncada a mitad de lectura y al menos un
 canal es exportable, se publica el artefacto y se marca la corrida como parcial (línea `PARTIAL` en stderr,
 `"partial": true` y `sources_failed`/`sources_truncated` en `summary.json`). No se presenta como corrida
-completa. `--strict-sources` convierte esa situación en fallo sin artefacto (salida `1`). Detalle en
+completa. `--strict-sources` convierte esa situación en fallo sin artefacto (salida `1`). Una fuente de
+formato no soportado (W3U) se reporta con estado propio `unsupported` y aviso preciso, pero **no** cuenta
+como fuente fallida, no marca parcialidad y no bloquea `--strict-sources`. El truncamiento por límite se
+marca siempre como `truncated`, aunque no se haya podido extraer ningún canal. Detalle en
 [`fase-1/03`](docs/fase-1/03-reglas-de-funcionamiento.md) §2.2.
 
 ## 12. Seguridad y datos (`R11`, `D6`)
@@ -877,7 +886,7 @@ Disponibilidad verificada en esta máquina. Si alguna falta, se informa la limit
 | **Context7** | Disponible (MCP). Consultas ejecutadas para D1–D4 | Consultar documentación oficial **antes** de adoptar una librería, API o protocolo; registrar la referencia en la decisión |
 | **Engram** | Disponible | Registrar decisiones, descubrimientos, restricciones y soluciones; recuperar contexto al reanudar |
 | **Codegraph** | CLI 1.6.7; sin `.codegraph/` (no hay código) | Indexar y consultar estructura/dependencias a partir de Fase 2, antes de refactorizar |
-| **GGA** | `gga v2.10.1` | **Obligatorio antes de cada commit**: `gga run` vía hook pre-commit (`.gga` con `PROVIDER="opencode:opencode/hy4-flash-free"`, `RULES_FILE="AGENTS.md"`); sin `CODE REVIEW PASSED` no se commitea salvo decisión expresa del propietario. La revisión nativa de Gentle AI es complementaria. N-04 sigue PENDING hasta `go test -race` válido sobre el candidato exacto |
+| **GGA** | `gga v2.10.1` | **Obligatorio antes de cada commit**: `gga run --no-cache` (`.gga` con `PROVIDER="opencode:opencode/hy4-flash-free"`, `RULES_FILE="AGENTS.md"`; el hook pre-commit opcional se instala con `gga install`); sin `CODE REVIEW PASSED` no se commitea salvo decisión expresa del propietario. La revisión nativa de Gentle AI es complementaria. N-04 sigue PENDING hasta `go test -race` válido sobre el candidato exacto |
 
 Limitación registrada de esta fase: la búsqueda web devolvió **HTTP 402**, por lo que no se pudo verificar
 documentación externa sobre W3U. Decisión 2026-12-16: W3U queda como formato no soportado con motivo
@@ -887,7 +896,7 @@ explícito, sin implementar por conjetura y sin bloquear el cierre.
 
 - Leer este README y `SPEC.md` antes de planificar; `AGENTS.md` fija las reglas no negociables.
 - Implementar por módulos con pruebas antes de la integración; nunca arrastrar fallos conocidos.
-- Pasar GGA (`gga run`, hook pre-commit) **antes de cada commit**; si la revisión queda bloqueada o incompleta, no crear el commit y reportar el bloqueo.
+- Pasar GGA (`gga run --no-cache`, con hook pre-commit opcional vía `gga install`) **antes de cada commit**; si la revisión queda bloqueada o incompleta, no crear el commit y reportar el bloqueo.
 - Actualizar el estado del roadmap en este archivo al cerrar cada fase o hito, con la evidencia asociada.
 - Toda decisión nueva se registra en la tabla §13 con su requisito y su evidencia, y se archiva en Engram.
 
@@ -895,7 +904,7 @@ explícito, sin implementar por conjetura y sin bloquear el cierre.
 
 | Uso | Comando |
 |---|---|
-| Compilar | `make build` (`CGO_ENABLED=$(CGO_ENABLED) go build $(BUILD_FLAGS) -o bin/iptvscan ./cmd/iptvscan`). Si HEAD tiene tag exacto `vX.Y.Z`, inyecta `X.Y.Z` con `-ldflags -X scanneriptv/internal/cli.buildVersion=...`; sin tag usa `0.5.0-dev`. Conserva `-trimpath` y no depende de `-buildvcs`. `BUILD_VERSION=...` permite probar la inyección sin crear tags. |
+| Compilar | `make build` (`CGO_ENABLED=$(CGO_ENABLED) go build $(BUILD_FLAGS) -o bin/iptvscan ./cmd/iptvscan`). Si HEAD tiene tag exacto `vX.Y.Z`, inyecta `X.Y.Z` con `-ldflags -X scanneriptv/internal/cli.buildVersion=...`; sin tag usa `0.5.1-dev`. Conserva `-trimpath` y no depende de `-buildvcs`. `BUILD_VERSION=...` permite probar la inyección sin crear tags. |
 | Suite completa | `make test` (`CGO_ENABLED=0 go test ./...`) |
 | Un paquete | `CGO_ENABLED=0 go test ./internal/app/... -count=1` |
 | Una prueba | `CGO_ENABLED=0 go test ./internal/transport/... -run TestMaxRedirectsExactBoundary -count=1 -v` |
@@ -908,8 +917,8 @@ explícito, sin implementar por conjetura y sin bloquear el cierre.
 **Identificación de versión (defecto v0.4.1 → corrección v0.4.2):** v0.4.1 publicó un literal
 hardcodeado `"iptvscan 0.4.0"` en `internal/cli/cli.go`, que afectaba a `iptvscan version`, journal,
 metadatos y User-Agent (`iptvscan/iptvscan 0.4.0`). Desde v0.4.2 la única fuente es
-`internal/cli/version.go`: `buildVersion` (`0.5.0-dev` por defecto, inyectable por `-ldflags -X`),
-`discovery.Product` (`"iptvscan"`) y `discovery.UserAgent(Version())` → `iptvscan/0.5.0` en builds con tag v0.5.0. Los esquemas
+`internal/cli/version.go`: `buildVersion` (`0.5.1-dev` por defecto, inyectable por `-ldflags -X`),
+`discovery.Product` (`"iptvscan"`) y `discovery.UserAgent(Version())` → `iptvscan/0.5.1` en builds con tag v0.5.1 (v0.5.0 usó `iptvscan/0.5.0`). Los esquemas
 `reportVersion`, `frontierVersion` y `runCountersVersion` siguen en `1`, independientes de la versión.
 
 ### 19.2 Riesgos residuales conocidos de Fase 2
@@ -1038,6 +1047,61 @@ la lista fija de proveedores por un registro de capacidades:
 - **Publicación:** release oficial `https://github.com/guigerdts/ScannerIPTV/releases/tag/v0.5.0`, commit y
 tag anotado `v0.5.0`; build con `CGO_ENABLED=0`, `go vet`, `gofmt`, `git diff --check`, suite completa y GGA
 aprobados. N-04 continúa PENDING hasta una ejecución válida de `go test -race`.
+
+### 19.6 Correcciones forenses F-01–F-10 (v0.5.1)
+
+Implementación correctiva preparada sobre `v0.5.0` (`e1a3a1a`), sin reescribir historial ni mover
+etiquetas existentes; la publicación remota queda pendiente de credenciales en el entorno (ver informe de
+entrega). El detalle con evidencias, pruebas y limitaciones está en
+[`docs/operatividad/2026-12-25-correcciones-forenses-f01-f10.md`](docs/operatividad/2026-12-25-correcciones-forenses-f01-f10.md).
+
+- **F-01 (integridad M3U):** política única de saneamiento/serialización (`m3u.SanitizeMetadata`,
+  `SynthesizeEXTINF`, `serializeDirective`, `validateExportURL`); el escritor re-serializa `#EXTINF` en vez
+  de confiar en `RawEXTINF`; parser desescapa `\"`/`\\`; `Verify(r, strict)` y publicación principal
+  estricta; Xtream, exportplan y `app` comparten la misma política. Pruebas de inyección con CR/LF,
+  directivas falsas, comillas, controles y URL insegura.
+- **F-02 (detección M3U):** `#EXTM3U` es señal de candidato (confianza 0.85 configurable) y el parser decide
+  lista válida/vacía/incompleta/malformada; HTML/JSON con texto `#EXTM3U` no se clasifican como M3U; el
+  extractor distingue `not_a_list`, `header_only`, `empty_list`, `incomplete_entry`, `size_exceeded` y
+  `parse_error`. Preámbulos largos y `#EXTINF` más allá de `sniff_bytes` funcionan.
+- **F-05 (Xtream):** `endpoint` construye la URL con `net/url` + `url.Values.Encode()`; credenciales con
+  `+`, `&`, `#`, `%`, espacios y Unicode llegan exactamente del otro lado; D6 sigue redactando.
+- **F-03/F-09 (métricas):** una extracción cacheada se cuenta una sola vez por huella de índice
+  (`indexSeen`); se separan extraídos en bruto, únicos, duplicados, limitados y emitidos. `TotalsReport`
+  añade `channels_extracted_unique`, `channels_duplicate`, `channels_limited`; `MetricsReport` añade
+  `queries_effective`, `queries_cached`, `extracted_unique_channels`, `duplicate_channels`,
+  `limited_channels`, `emitted_channels`; `ProviderReport` añade `effective_queries`, `cached_queries`,
+  `channels`, `unique_channels`. `unique_channels` se documenta como huellas únicas en todos los registros
+  del informe (incluidos limitados), igual a `extracted_unique_channels`. Serialización aditiva: los campos
+  anteriores se conservan.
+- **F-04 (deduplicación):** duplicados exactos (URL + headers + `tvg-id`) se validan una sola vez y reutilizan
+  el veredicto; cada aparición conserva procedencia en el journal (con `meta.duplicate_url`), y el resumen
+  separa entradas observadas, únicas y validadas (`unique_entries`, `duplicates`, `validated`).
+- **F-06 (límite de transporte):** `FetchRequest.MaxBytes` se aplica dentro de `transport.Get/GetDetailed`
+  sobre el cuerpo descomprimido: hasta el límite se entrega; un byte más devuelve
+  `*contract.Error{Class: limit, Code: "limit.bytes"}`. Los llamadores que detectan exceso piden
+  `limite+1`; sniffer y prefijo quedan intactos.
+- **F-07 (W3U):** estado de fuente `unsupported`/`StateUnsupported` distinto de `format_error`; W3U se
+  nombra con `w3u.unsupported`, no bloquea `--strict-sources` ni marca parcialidad, y no se confunde con
+  canal muerto o fallo de red. Un fallo real junto a W3U sí bloquea.
+- **F-08 (post-rename):** se elimina la comprobación `os.Stat` posterior al rename en `exportplan.Publish`;
+  el rename es el punto de commit y un fallo de manifiesto queda como `ManifestError` con el artefacto ya
+  publicado.
+- **F-10 (truncamiento):** una lectura cortada por `MaxBytes` conserva `StateTruncated` y diagnóstico aunque
+  no se haya extraído ningún canal; el diagnóstico del parser se conserva si existe.
+
+**User-Agent y robots (correcciones GGA):** el CLI, `app.Run` y `catalog project` usan la versión efectiva
+(`discovery.UserAgent(Version())`; `internal/product` es la fuente única) y `WebIndex` trata `5xx`, `429`,
+fallo de red o cuerpo ilegible de `robots.txt` como «todo prohibido» (RFC 9309 §2.3.1), consistente con el
+crawler.
+
+**Cambios visibles:** formato de informe aditivo (campos nuevos, ningún campo eliminado); aviso de
+duplicados en `discover`; W3U ya no ensucia el recuento de parciales; error `limit.bytes` reproducible desde
+el transporte. **Pruebas:** suite local `CGO_ENABLED=0 go test ./... -count=1`, `go vet`, `gofmt`,
+`make build`, `git diff --check` y GGA (`gga run --no-cache`, `STRICT_MODE=true`) ejecutado sobre cada
+lote staged antes de su commit, con los hallazgos atribuibles corregidos; `-race` en CI Linux (`N-04`
+sigue pendiente de esa corrida; sin CI Linux no se publica). No se ejecutaron corridas externas nuevas
+contra proveedores públicos ni se declara liveness externo.
 
 ## 20. Producto ampliado — índice, salud, EPG y exportación
 

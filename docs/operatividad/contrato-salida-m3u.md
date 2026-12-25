@@ -1,7 +1,8 @@
 # Contrato de salida M3U (propio)
 
-Fecha: 2026-12-16. Precedencia: `AGENTS.md` → `SPEC.md` v2 → ADR → contratos Fase 1 bis →
-tickets → código/pruebas → README.
+Fecha: 2026-12-16. Precedencia: `README.md` (fuente de verdad operativa) → `SPEC.md` v2 (documento
+normativo) → ADR → contratos Fase 1 bis → tickets → código/pruebas. `AGENTS.md` contiene solo reglas de
+trabajo para agentes y no define producto.
 
 ## Alcance
 
@@ -18,7 +19,8 @@ alcance.
 | Aspecto | Estado | Evidencia |
 | --- | --- | --- |
 | Contrato de salida M3U (escritor, directivas, UTF-8, exclusión DRM) | VERIFIED | `internal/m3u/testdata/contrato-salida.m3u`, `TestOutputContractFixtureRoundTrip` |
-| Verificación independiente del artefacto antes del rename | VERIFIED | `internal/m3u/m3u.go` `Verify`, `internal/app/app.go` publicación atómica |
+| Verificación independiente del artefacto antes del rename | VERIFIED | `internal/m3u/m3u.go` `Verify(r, strict)`, `internal/app/app.go` publicación atómica |
+| Saneamiento de metadatos y verificación estricta (v0.5.1) | VERIFIED | pruebas `TestWriterSanitizes*`, `TestVerifyStrict*`, `TestPublishSanitizes*` en `internal/m3u` e `internal/app` |
 | Compatibilidad sintáctica interna | VERIFIED | fixture + pruebas de `internal/m3u` y `internal/app` |
 
 No existe bloqueo externo de interoperabilidad: la compatibilidad con un reproductor concreto no es
@@ -40,6 +42,16 @@ El fixture `internal/m3u/testdata/contrato-salida.m3u` cubre y la prueba confirm
    `m3u.Verify(r, true)`.
 7. En el pipeline completo, el artefacto se escribe en temporal, se re-parsea, se verifica cada par
    `#EXTINF`/URL y solo entonces se mueve atómicamente (invariante de publicación de `README.md` §11).
+8. **Saneamiento y serialización únicos (v0.5.1, F-01):** todo nombre y atributo pasa por
+   `m3u.SanitizeMetadata`; CR, LF y caracteres de control no pueden inyectar entradas, directivas ni URLs;
+   comillas (`"`) y barras invertidas (`\`) se escapan como `\"`/`\\` y el parser las desescapa de forma
+   coherente. El escritor re-serializa `#EXTINF` con `SynthesizeEXTINF` en lugar de confiar en `RawEXTINF`;
+   `#KODIPROP`/directivas no permitidas se omiten y las directivas permitidas pasan por
+   `serializeDirective`. Una URL o atributo no serializable de forma segura se rechaza con error explícito.
+9. **Verificación estricta y publicación:** `m3u.Verify(r, true)` rechaza caracteres de control y
+   emparejamientos inválidos; `app.publish` y `exportplan` verifican en modo estricto antes del rename. El
+   rename es el punto de commit: un fallo posterior (manifiesto) queda como diagnóstico `ManifestError` y
+   no convierte la publicación confirmada en error.
 
 Comando ejecutado:
 

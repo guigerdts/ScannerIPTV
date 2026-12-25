@@ -159,7 +159,7 @@ productor ficticio en el descubrimiento, que sería una interfaz engañosa más 
 
 | ID | Caso | Esperado |
 |---|---|---|
-| T-CLI-01 | `discover` sin providers | Array vacío, exit `0` |
+| T-CLI-01 | `discover` sin `discovery.providers` explícito | Usa todos los adaptadores registrados (`BuildAll`: `github`, `gitlab`, `hn`, `iptvindex`, `webindex`, `websearch`), no un array vacío fijo; exit `0` con inventario y requisitos |
 | T-CLI-02 | Clave desconocida | Exit `2`, mensaje claro |
 | T-CLI-03 | `--config` + flag | Flag gana |
 | T-CLI-03b | Entorno + `--config` | Entorno gana sobre archivo |
@@ -203,9 +203,21 @@ iptvscan discover [--config <json>]
     el resto continúa.
 - **Métricas explícitas**: `report.json` publica `metrics` con `queries_executed`, `physical_downloads`,
   `processed_documents`, `unique_sources`, `extracted_channels`, `unique_channels`, `validated_channels` y
-  `exported_channels`. Cada proveedor reporta además `downloads`, `processed_documents`, capacidades,
+  `exported_channels`; desde v0.5.1 añade `queries_effective`, `queries_cached`, `extracted_unique_channels`,
+  `duplicate_channels`, `limited_channels` y `emitted_channels`. Cada proveedor reporta además `downloads`,
+  `processed_documents`, `effective_queries`, `cached_queries`, `channels`, `unique_channels`, capacidades,
   disponibilidad, requisitos y error de inicialización. El índice `iptvindex` descarga y procesa su URL una
-  vez por run aunque varias consultas generadas la reutilicen.
+  vez por run aunque varias consultas generadas la reutilicen; la extracción cacheada se contabiliza una
+  sola vez (`queries_effective` frente a `queries_cached`). `unique_channels` cuenta huellas únicas en
+  todos los `ChannelReport` (incluidos descartados/limitados), no exportables.
+- **Deduplicación exacta (F-04, v0.5.1):** las entradas repetidas con la misma URL efectiva, headers y
+  `tvg-id` se validan una sola vez; cada aparición conserva procedencia en el journal
+  (`meta.duplicate_url`) y el resumen separa apariciones, únicas y validadas. El CLI de descubrimiento
+  informa `duplicados exactos reutilizaron veredicto: N (entradas N, únicas N)`.
+- **W3U y `--strict-sources` (F-07, v0.5.1):** una fuente W3U se reporta con estado de fuente `unsupported`
+  y aviso `w3u.unsupported` («no soportada»), no suma a `sources_failed`, no marca `partial` y no bloquea
+  `--strict-sources`; un fallo real junto a W3U sí bloquea. Una fuente truncada por `MaxBytes` siempre se
+  marca `truncated` aunque no se extraigan canales (F-10).
 - **Variables de entorno**: `IPTVSCAN_DISCOVERY_WEB_INDEXES` (lista separada por comas) e
   `IPTVSCAN_DISCOVERY_WEB_SEARCH_URL` siguen la misma precedencia CLI > entorno > archivo > defaults que
   el resto de claves `IPTVSCAN_DISCOVERY_*`.

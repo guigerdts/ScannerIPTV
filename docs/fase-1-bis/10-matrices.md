@@ -1,6 +1,8 @@
 # 10 — Matrices: errores, seguridad y trazabilidad
 
-**FASE 1 BIS — DISEÑO DE CONTRATOS — NO IMPLEMENTADO.**
+**ESTADO HISTÓRICO (Fase 1 Bis — diseño de contratos).** Las matrices de este documento son la
+referencia de diseño; el motor de descubrimiento y el extractor están implementados desde v0.5.0
+(`internal/discovery/`), con las precisiones vigentes en `README.md` y `SPEC.md` §31.
 
 ## 1. Matriz de errores y motivos
 
@@ -67,6 +69,10 @@ y no se traduce entre sí salvo por §1.1.
 | Sin secretos en journal/procedencia/frontier | Fuga | T-PRV-PROV-08, I-D12 | `06` §5 |
 | `crypto/rand` propaga fallo (IDs) | ID predecible | (existente) | `AGENTS.md` |
 | Lista anti-evasão (DRM/auth/CAPTCHA/geoblock/cuota/proxy) | Evasión prohibida | contrato | `03` §4, `13` |
+| Saneamiento M3U y verificación estricta (v0.5.1, F-01) | Inyección de entradas/directivas/URL por metadatos | `TestWriterSanitizesMetadataInjection`, `TestWriterSanitizesDirectiveLines`, `TestVerifyStrictRejectsControlCharacters`, `TestPublishSanitizesUnsafeMetadata` | `internal/m3u`, `internal/app`, `README` §11 |
+| Límite real de bytes en transporte (v0.5.1, F-06) | Cuerpo ilimitado o silenciosamente truncado | `TestGetEnforcesMaxBytes`, `TestGetMaxBytesBoundary`, `TestGetMaxBytesAppliesAfterDecompression` | `internal/transport`, `internal/contract` |
+| Xtream con `net/url`/`url.Values` (v0.5.1, F-05) | Credenciales truncadas o mal interpretadas; fuga D6 | `TestFetchCatalogEscapesCredentials` | `internal/adapters/xtream` |
+| Publicación atómica: rename como punto de commit (v0.5.1, F-08) | Error post-commit que invite a reintentar | `TestPublishManifestFailureConfirmsPublishedFile`, `TestPublishDoesNotStatAfterRename` | `internal/exportplan` |
 
 ## 3. Matriz de trazabilidad Spec → documento
 
@@ -95,7 +101,7 @@ y no se traduce entre sí salvo por §1.1.
 |---|---|---|
 | PR-02 `x/net/html` | Adoptado; BSD-3, v0.65.0, sin CGO | `04` §2 |
 | PR-03 charset | Adoptado `charset`+`x/text`; transitiva declarada | `04` §3 |
-| PR-04 proveedores | GitHub con contrato listo, no operativo; resto pendiente no bloqueante | `02` §5 |
+| PR-04 proveedores | Implementado vía registro autónomo de capacidades (v0.5.0): `github`, `gitlab`, `hn`, `iptvindex` (`ready`) y `webindex`/`websearch` (`configuration_required`); evidencia real en `docs/operatividad/2026-12-23-registro-autonomo-capacidades.md` | `02` §5; `README` §19.5 |
 | PR-05 persistencia | JSONL stdlib; SQLite rechazado sin medición | `05` §2 |
 | PR-06 nombres/keys | `discover`; `discovery.*`; precedencia 4 niveles (orden S20) | `08` |
 | PR-07 cifrado frontier | `0600` documentado; AES-GCM opt-in no adoptado | `05` §7 |

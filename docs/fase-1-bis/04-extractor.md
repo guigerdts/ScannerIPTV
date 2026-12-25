@@ -1,7 +1,9 @@
 # 04 — Contrato del extractor de documentos
 
-**FASE 1 BIS — DISEÑO DE CONTRATOS — NO IMPLEMENTADO.** No existe extractor de descubrimiento. El
-extractor de listas existente (`internal/m3u`, `internal/detect`) sí existe y se reutiliza.
+**ESTADO HISTÓRICO (Fase 1 Bis — diseño de contratos).** El extractor de descubrimiento sí existe
+desde v0.5.0 (`internal/discovery/extract.go`) y está implementado y probado; las menciones a
+«NO IMPLEMENTADO» o «documento futuro» describen el momento de diseño, no el estado actual. El
+extractor de listas (`internal/m3u`, `internal/detect`) se reutiliza. Ver `README.md` y `SPEC.md` §31.
 
 ## 1. Responsabilidad
 
@@ -98,6 +100,15 @@ propio y se registra `unsupported_format` con evidencia. No se genera ningún ca
 2026-12-16) y no condiciona el cierre.
 
 La detección es **por contenido y estructura**, con la extensión como pista secundaria únicamente.
+
+**Precisión v0.5.1 (F-02, 2026-12-25).** `#EXTM3U` es por sí solo señal de candidato M3U (confianza 0.85,
+comparable con el umbral configurable `detect.min_confidence`), y la decisión lista válida/vacía/incompleta/
+malformada se delega al parser M3U. HTML o JSON estructurado que contenga texto `#EXTM3U` no se clasifica
+como M3U. El extractor distingue diagnósticos: `not_a_list` (contenido que no es lista), `header_only`
+(`#EXTM3U` sin entradas), `empty_list`, `incomplete_entry` (`#EXTINF` sin URL), `size_exceeded` (truncado
+por límite) y `parse_error`; todos mapean a clase `format` salvo `size_exceeded` (límite/truncamiento). Los
+preámbulos largos y un `#EXTINF` situado más allá de `sniff_bytes` se detectan y extraen sin leer documentos
+ilimitados.
 
 ## 5. Extracción de referencias
 

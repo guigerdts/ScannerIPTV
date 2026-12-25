@@ -19,11 +19,13 @@ del propietario (2026-12-14).
 - `[BLOQUEADO]` — pendiente de un recurso externo (fuente autorizada, especificación verificable).
 
 > **Regla de honestidad:** ninguna capacidad `[DISEÑADO / NO IMPLEMENTADO]`, `[PARCIAL]` o `[BLOQUEADO]` puede
-> presentarse como terminada. **Estado vigente (2026-12-24, v0.5.0 publicada):** el descubrimiento autónomo
+> presentarse como terminada. **Estado vigente (2026-12-25, implementación local v0.5.1):** el descubrimiento autónomo
 > está `[IMPLEMENTADO]` y validado con corridas reales (A-D1, A-D7 y A-D8; ver §22.2 y §31). El registro de
 > capacidades sin lista fija de proveedores está implementado y verificado en corrida real el 2026-12-23,
-> publicado en `v0.5.0` (`docs/operatividad/2026-12-23-registro-autonomo-capacidades.md`). Las limitaciones
-> subsistentes se enumeran en §31 y en `docs/operatividad/2026-12-15-bloqueos-externos.md`.
+> publicado en `v0.5.0` (`docs/operatividad/2026-12-23-registro-autonomo-capacidades.md`). La **v0.5.1**
+> corrige los hallazgos forenses F-01–F-10 y amplía el contrato de métricas, límites de transporte, M3U,
+> Xtream y estados de fuente (`docs/operatividad/2026-12-25-correcciones-forenses-f01-f10.md`). Las
+> limitaciones subsistentes se enumeran en §31 y en `docs/operatividad/2026-12-15-bloqueos-externos.md`.
 
 ---
 
@@ -190,6 +192,18 @@ los no operativos sin presentarlos como activos. Los adaptadores registrados son
 separa ocho métricas (`queries_executed`, `physical_downloads`, `processed_documents`, `unique_sources`,
 `extracted_channels`, `unique_channels`, `validated_channels`, `exported_channels`) y conserva procedencia.
 No se inventan endpoints ni se declara operativo un mecanismo sin evidencia real.
+
+**Enmienda 2026-12-25 (v0.5.1, métricas forenses F-03/F-09).** La serialización es aditiva: además de las
+ocho magnitudes se publican `queries_effective`, `queries_cached`, `extracted_unique_channels`,
+`duplicate_channels`, `limited_channels` y `emitted_channels` en `RunReport.Metrics`;
+`TotalsReport` añade `channels_extracted_unique`, `channels_duplicate`, `channels_limited`; y
+`ProviderReport` añade `effective_queries`, `cached_queries`, `channels`, `unique_channels`. Una extracción
+de índice cacheada se contabiliza una sola vez por huella (`indexSeen`), nunca una vez por consulta; el
+desglose separa extraídos en bruto, únicos, duplicados, limitados y emitidos. `unique_channels` designa las
+huellas únicas presentes en todos los registros `ChannelReport` del informe (incluidos `discarded` y
+`limited`) y coincide con `extracted_unique_channels`; no es el recuento de exportables. Las entradas
+exactamente duplicadas en la validación (misma URL, headers y `tvg-id`) se validan una sola vez y reutilizan
+el veredicto, conservando cada aparición en la procedencia. Todas las claves anteriores se conservan.
 
 ### 9.2 Contrato de proveedor (conceptual)
 
@@ -502,6 +516,14 @@ Ningún eje se cierra por inferencia de otro. Un resultado de un eje no se prese
 explícito (no hay especificación verificable ni adaptador implementado). No condiciona el cierre del
 producto, no exige muestras ni documentación externa, y no se confunde con un catálogo JSON.
 
+**Semántica de fuente no soportada y truncada (enmienda 2026-12-25, v0.5.1).** En `source.Result` existe el
+estado propio `unsupported` (clase `unsupported`, código `w3u.unsupported` para W3U): no es un fallo de red
+ni un canal muerto, se informa con aviso preciso y no suma a fuentes fallidas, no marca la corrida como
+parcial y no bloquea `--strict-sources`. El truncamiento por `MaxBytes` se propaga como `truncated` incluso
+cuando no se extrajo ningún canal (conservando el diagnóstico del parser si existe). El `rename` atómico es
+el punto de commit de la publicación; los fallos posteriores (p. ej. manifiesto) son diagnósticos
+post-commit y no convierten una publicación confirmada en fallo.
+
 ## 23. Plan de fases (estado vigente 2026-12-23; historia en Git)
 
 - **Fase 0 (v1) — ratificada.** Entorno, D1–D8, arquitectura, trazabilidad, plan de pruebas.
@@ -515,6 +537,10 @@ producto, no exige muestras ni documentación externa, y no se confunde con un c
   `v0.5.0` el 2026-12-24** (ver §9.1 y `docs/operatividad/2026-12-23-registro-autonomo-capacidades.md`).
 - **Fase 5 — cierre integral:** `-race` verificado en CI Linux y limitación local `android/arm64`
   documentada (`docs/operatividad/bloqueo-race-arm64.md`).
+- **Correcciones forenses F-01–F-10 — implementadas y verificadas localmente (v0.5.1, 2026-12-25);
+  publicación remota pendiente de credenciales:** integridad M3U, detección M3U, Xtream,
+  métricas/dedup, límite de transporte, W3U, post-rename y truncamiento; evidencia en
+  `docs/operatividad/2026-12-25-correcciones-forenses-f01-f10.md`.
 
 ## 24. Estado histórico de aprobación de Fase 1
 
@@ -628,6 +654,7 @@ existente ni a cambiar D5 por conveniencia.
 | Health Monitor por lotes (`health.*`, `health`) | `[IMPLEMENTADO]` (estado propio, sin daemon, sin cambio de `contract.State`) |
 | EPG/XMLTV persistente (`epg.*`, `epg`) | `[IMPLEMENTADO]` (programas en flujo, coincidencia conservadora, retención) |
 | Exportación desde catálogo (`export --from-catalog`) | `[IMPLEMENTADO]` (D5 intacto, filtros opt-in, manifiesto redactado, publicación atómica) |
+| Correcciones forenses F-01–F-10 (v0.5.1) | `[IMPLEMENTADO]` (M3U saneado/verificado estricto, detección M3U, Xtream con `url.Values`, métricas de índice/dedup, `MaxBytes` en transporte, `StateUnsupported`, post-rename, truncamiento sin canales) |
 
 ## 32. Instrucción final para OpenCode
 

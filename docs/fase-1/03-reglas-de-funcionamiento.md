@@ -189,7 +189,7 @@ Códigos de salida:
 | `0` | Artefacto publicado con ≥ 1 canal exportable. Puede ser una corrida **parcial**; se marca como tal |
 | `1` | Sin artefacto: cero canales exportables, fallo operativo, o una fuente fallida con `--strict-sources` |
 | `2` | Error de uso o de configuración; no se escaneó nada |
-| `3` | Cancelado por señal (SIGINT/SIGTERM); sin artefacto publicado |
+| `3` | Cancelado antes del rename (SIGINT/SIGTERM): sin artefacto publicado. Si la señal llega después del rename, el artefacto queda publicado y no se revierte (G-2, política vigente en `README.md` §11) |
 
 Nunca se publica una lista vacía como éxito. Cero canales es `1`, con el resumen por estado en stderr. Si
 el motivo es que todos los canales quedaron en `functional_with_warnings`, el mensaje indica cuántos y
@@ -227,6 +227,12 @@ Reglas:
   campo `"partial": true` en `summary.json`, y `"sources_failed"`/`"sources_truncated"` con sus `SourceID`.
 - Un resultado parcial nunca se describe como corrida completa. El `run.json` conserva el detalle.
 - Con `--strict-sources`, una fuente fallida o truncada impide publicar: salida `1`, sin artefacto.
+- **Formato no soportado (v0.5.1, F-07):** una fuente W3U se reporta con estado `unsupported` y aviso
+  preciso (`w3u.unsupported`, «no soportada»); no es un fallo de red, no suma a `sources_failed`, no marca la
+  corrida como parcial y no bloquea `--strict-sources`. Un fallo real de otra fuente sí lo hace.
+- **Truncamiento sin canales (v0.5.1, F-10):** una fuente cortada por `MaxBytes` conserva estado
+  `truncated` y error/diagnóstico asociado aunque no se haya podido extraer ningún canal; no se presenta
+  como vacía ni completa.
 - Si cero canales son exportables, no hay artefacto aunque la corrida haya procesado fuentes sanas: `1`.
 
 ## 3. Reintentos
