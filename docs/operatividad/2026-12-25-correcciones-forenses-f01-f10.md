@@ -85,7 +85,7 @@ Pruebas de regresión dirigidas verificadas en verde: `go test ./internal/m3u/ .
 **GGA:** se ejecutó `gga run --no-cache`. La primera revisión detectó dos defectos de código en archivos
 tocados (User-Agent obsoleto y `robots.txt` fail-open), corregidos en §1.1 con pruebas; la revisión
 documental posterior detectó afirmaciones prematuras de publicación y una tabla histórica de cancelación
-desalineada, corregidas antes del commit. Cada lote staged se revisa con `gga run --no-cache` y `STRICT_MODE=true` antes de su commit; los hallazgos atribuibles se corrigen y se repite la revisión.
+desalineada, corregidas antes del commit. Cada lote staged se revisó con `gga run --no-cache` y `STRICT_MODE=true` antes de su commit; los hallazgos atribuibles se corrigieron y se repitió la revisión. La revisión final de ambos lotes (implementación/pruebas en `91f19d5` y documentación en `3f49b56`) terminó `STATUS: PASSED` con el perfil sin herramientas `gga-reviewer` (`OPENCODE_AGENT`), manteniendo `PROVIDER="opencode:opencode/hy4-flash-free"`, `RULES_FILE="AGENTS.md"` y `STRICT_MODE=true`, para que la respuesta cumpla el formato estricto de GGA.
 
 **Diferencia pruebas locales vs integración externa:** todas las pruebas anteriores usan servidores HTTP
 locales y fixtures deterministas. No se ejecutaron corridas nuevas contra proveedores públicos ni se
