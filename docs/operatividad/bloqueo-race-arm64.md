@@ -62,6 +62,10 @@ Comando equivalente de la herramienta: la sonda está registrada en
   exacto. Las pruebas deterministas de watchdog, heartbeat y sincronización añadidas en
   `internal/jobs/phase041*_test.go` e `internal/discovery/phase041*_test.go` son complementarias
   y **no sustituyen** al detector de carreras. No se inventa ningún resultado de CI.
+- **Candidato v0.5.1 (2026-12-25):** CI Linux `workflow_dispatch` sobre
+  `fix/v0.5.1-forense-f01-f10`, run [51820480018](https://github.com/guigerdts/ScannerIPTV/actions/runs/51820480018) (`success`) sobre
+  `1bf9eb6`; cierra N-04 para v0.5.1. La limitación local `android/arm64`/PRoot
+  persiste y no invalida esa evidencia de CI.
 
 ## Alternativas aplicadas (no equivalentes)
 

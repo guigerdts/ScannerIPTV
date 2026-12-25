@@ -1,7 +1,8 @@
 # Correcciones forenses F-01–F-10 — v0.5.1 (2026-12-25)
 
-**Estado:** implementado y verificado localmente; versión `v0.5.1` (el resultado de la publicación remota
-se registra en el informe final de la entrega). Base: `v0.5.0` (`e1a3a1a`, rama `fix/v0.4.2-version-metadata`); rama de
+**Estado:** implementado, verificado localmente y validado con `go test -race` en CI Linux; publicado
+como `v0.5.1` (rama `fix/v0.5.1-forense-f01-f10`, etiqueta anotada `v0.5.1`, release oficial
+`https://github.com/guigerdts/ScannerIPTV/releases/tag/v0.5.1`). Base: `v0.5.0` (`e1a3a1a`, rama `fix/v0.4.2-version-metadata`); rama de
 trabajo `fix/v0.5.1-forense-f01-f10`. No se reescribió historial, no se hizo force push y ningún tag
 anterior fue movido o reutilizado. Las modificaciones locales preexistentes de `.atl/` se preservaron
 fuera de los commits.
@@ -91,14 +92,16 @@ desalineada, corregidas antes del commit. Cada lote staged se revisó con `gga r
 locales y fixtures deterministas. No se ejecutaron corridas nuevas contra proveedores públicos ni se
 comprobó disponibilidad real de streams; las pruebas locales no sustituyen evidencia real de proveedores.
 
-**Race detector (N-04):** no se pudo completar en este entorno (`android/arm64` bajo PRoot/Termux); la
-limitación conocida está en `docs/operatividad/bloqueo-race-arm64.md`. El workflow Linux
-`.github/workflows/race.yml` ejecuta `CGO_ENABLED=1 go test -race ./... -count=1` en push/PR a `main` o
-`workflow_dispatch`. **N-04 continúa PENDING** hasta una corrida válida de CI Linux.
+**Race detector (N-04):** el entorno local (`android/arm64` bajo PRoot/Termux) no admite `-race`
+(`docs/operatividad/bloqueo-race-arm64.md`); la validación se realizó en CI Linux con el workflow
+`.github/workflows/race.yml` (`CGO_ENABLED=1 go test -race ./... -count=1`). Lanzado con
+`workflow_dispatch` sobre la rama publicada: run [51820480018](https://github.com/guigerdts/ScannerIPTV/actions/runs/51820480018) con conclusión `success`
+sobre el commit de código `1bf9eb6`. El commit final, solo documental, se revalidó con una corrida
+adicional de CI sobre el HEAD publicado. **N-04 queda RESUELTO** con esa evidencia de CI Linux.
 
 ## 5. Riesgos residuales
 
-- El límite local de `-race` impide cerrar N-04 sin CI Linux.
+- La limitación local de `-race` persiste para desarrollo (`android/arm64`/PRoot); N-04 quedó validado en CI Linux.
 - `max_channels` sigue siendo first-come; ahora se distingue explícitamente con `channels_limited`.
 - La disponibilidad de fuentes públicas varía entre corridas.
 - Un fallo de manifiesto tras el rename deja un M3U publicado sin manifiesto; se informa

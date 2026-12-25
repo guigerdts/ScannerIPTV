@@ -16,7 +16,7 @@ URLs y no interpreta diagnósticos: ejecuta el scanner y recibe el archivo final
 
 | | |
 |---|---|
-| Estado | **v0.5.1** (implementación local 2026-12-25; publicación pendiente) · Fase 0 cerrada y ratificada · Fase 1 aprobada el 2026-12-13 · Fase 1 bis aprobada el 2026-12-14 · correcciones T1.1–T9.2 cerradas y auditadas · descubrimiento, validación, catálogo y exportación verificados en corrida real · **v0.5.1: correcciones forenses F-01–F-10** · v0.5.0 publicada previamente (registro autónomo de capacidades) · v0.4.2 publicada previamente (identificación de versión) · N-04 PENDING (`go test -race` en CI Linux sobre el candidato exacto) |
+| Estado | **v0.5.1** publicada el 2026-12-25 ([release](https://github.com/guigerdts/ScannerIPTV/releases/tag/v0.5.1)) · Fase 0 cerrada y ratificada · Fase 1 aprobada el 2026-12-13 · Fase 1 bis aprobada el 2026-12-14 · correcciones T1.1–T9.2 cerradas y auditadas · descubrimiento, validación, catálogo y exportación verificados en corrida real · **v0.5.1: correcciones forenses F-01–F-10** · v0.5.0 publicada previamente (registro autónomo de capacidades) · v0.4.2 publicada previamente (identificación de versión) · N-04 resuelto en CI Linux ([run 51820480018](https://github.com/guigerdts/ScannerIPTV/actions/runs/51820480018), `go test -race` sobre `1bf9eb6`) |
 | Entorno objetivo | Ubuntu (aarch64) dentro de Termux, ejecución local |
 | Documento normativo | [`SPEC.md`](./SPEC.md) — **v2**, descubrimiento autónomo como núcleo |
 | Versión normativa anterior | [`docs/historico/SPEC-v1-original-2026-12-13.md`](docs/historico/SPEC-v1-original-2026-12-13.md) — v1 verbatim, sha256 `6da42f65…3790` |
@@ -886,7 +886,7 @@ Disponibilidad verificada en esta máquina. Si alguna falta, se informa la limit
 | **Context7** | Disponible (MCP). Consultas ejecutadas para D1–D4 | Consultar documentación oficial **antes** de adoptar una librería, API o protocolo; registrar la referencia en la decisión |
 | **Engram** | Disponible | Registrar decisiones, descubrimientos, restricciones y soluciones; recuperar contexto al reanudar |
 | **Codegraph** | CLI 1.6.7; sin `.codegraph/` (no hay código) | Indexar y consultar estructura/dependencias a partir de Fase 2, antes de refactorizar |
-| **GGA** | `gga v2.10.1` | **Obligatorio antes de cada commit**: `gga run --no-cache` (`.gga` con `PROVIDER="opencode:opencode/hy4-flash-free"`, `RULES_FILE="AGENTS.md"`; el hook pre-commit opcional se instala con `gga install`); sin `CODE REVIEW PASSED` no se commitea salvo decisión expresa del propietario. La revisión nativa de Gentle AI es complementaria. N-04 sigue PENDING hasta `go test -race` válido sobre el candidato exacto |
+| **GGA** | `gga v2.10.1` | **Obligatorio antes de cada commit**: `gga run --no-cache` (`.gga` con `PROVIDER="opencode:opencode/hy4-flash-free"`, `RULES_FILE="AGENTS.md"`; el hook pre-commit opcional se instala con `gga install`); sin `CODE REVIEW PASSED` no se commitea salvo decisión expresa del propietario. La revisión nativa de Gentle AI es complementaria. N-04 quedó resuelto en CI Linux (`go test -race`, run 51820480018 sobre `1bf9eb6`); cada candidato nuevo requiere su propia corrida `-race` |
 
 Limitación registrada de esta fase: la búsqueda web devolvió **HTTP 402**, por lo que no se pudo verificar
 documentación externa sobre W3U. Decisión 2026-12-16: W3U queda como formato no soportado con motivo
@@ -1046,13 +1046,15 @@ la lista fija de proveedores por un registro de capacidades:
   crawler alimentado por mecanismos distintos y exportación; no sustituyen la evidencia real.
 - **Publicación:** release oficial `https://github.com/guigerdts/ScannerIPTV/releases/tag/v0.5.0`, commit y
 tag anotado `v0.5.0`; build con `CGO_ENABLED=0`, `go vet`, `gofmt`, `git diff --check`, suite completa y GGA
-aprobados. N-04 continúa PENDING hasta una ejecución válida de `go test -race`.
+aprobados. N-04 continuaba PENDING en v0.5.0 y quedó resuelto en v0.5.1 (ver §19.6).
 
 ### 19.6 Correcciones forenses F-01–F-10 (v0.5.1)
 
-Implementación correctiva preparada sobre `v0.5.0` (`e1a3a1a`), sin reescribir historial ni mover
-etiquetas existentes; la publicación remota queda pendiente de credenciales en el entorno (ver informe de
-entrega). El detalle con evidencias, pruebas y limitaciones está en
+Implementación correctiva sobre `v0.5.0` (`e1a3a1a`), sin reescribir historial ni mover etiquetas
+existentes. Publicada como `v0.5.1` en la rama `fix/v0.5.1-forense-f01-f10`, con etiqueta anotada
+`v0.5.1` y release oficial `https://github.com/guigerdts/ScannerIPTV/releases/tag/v0.5.1`. No se fusionó en `main`
+(`9dd0542`), que permanece en `v0.3.0`: se mantiene el modelo de publicación de `v0.4.0`–`v0.5.0`, cuyas
+ramas y etiquetas conservan su historia. El detalle con evidencias, pruebas y limitaciones está en
 [`docs/operatividad/2026-12-25-correcciones-forenses-f01-f10.md`](docs/operatividad/2026-12-25-correcciones-forenses-f01-f10.md).
 
 - **F-01 (integridad M3U):** política única de saneamiento/serialización (`m3u.SanitizeMetadata`,
@@ -1099,9 +1101,8 @@ crawler.
 duplicados en `discover`; W3U ya no ensucia el recuento de parciales; error `limit.bytes` reproducible desde
 el transporte. **Pruebas:** suite local `CGO_ENABLED=0 go test ./... -count=1`, `go vet`, `gofmt`,
 `make build`, `git diff --check` y GGA (`gga run --no-cache`, `STRICT_MODE=true`) ejecutado sobre cada
-lote staged antes de su commit, con los hallazgos atribuibles corregidos; `-race` en CI Linux (`N-04`
-sigue pendiente de esa corrida; sin CI Linux no se publica). No se ejecutaron corridas externas nuevas
-contra proveedores públicos ni se declara liveness externo.
+lote staged antes de su commit, con los hallazgos atribuibles corregidos. `-race` en CI Linux
+(`.github/workflows/race.yml`): run [51820480018](https://github.com/guigerdts/ScannerIPTV/actions/runs/51820480018) `success` sobre `1bf9eb6` (`workflow_dispatch` sobre la rama), que cierra N-04; el commit final solo documental se revalidó con CI. No se ejecutaron corridas externas nuevas contra proveedores públicos ni se declara liveness externo.
 
 ## 20. Producto ampliado — índice, salud, EPG y exportación
 

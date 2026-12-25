@@ -129,8 +129,9 @@ source of truth.
   instala con `gga install`)** **antes de ejecutar
   `git commit`**. La revisión nativa de Gentle AI (`gentle-ai review assess` / `review-integration/v2`) es
   complementaria cuando esté disponible, pero no sustituye al gate `gga`. No se crea el commit si `gga`
-  bloquea o falla: se informa el bloqueo y se espera decisión expresa del propietario. N-04 sigue PENDING
-  hasta `go test -race` válido sobre el candidato exacto.
+  bloquea o falla: se informa el bloqueo y se espera decisión expresa del propietario. La validación
+  `go test -race` en CI Linux quedó superada para v0.5.1 (run 51820480018 sobre `1bf9eb6`); cada
+  candidato nuevo requiere su propia corrida `-race`.
 - If a tool is unavailable, say so and continue within verified evidence. Never simulate a tool result.
 
 ## Working rules

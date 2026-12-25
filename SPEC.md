@@ -537,9 +537,10 @@ post-commit y no convierten una publicación confirmada en fallo.
   `v0.5.0` el 2026-12-24** (ver §9.1 y `docs/operatividad/2026-12-23-registro-autonomo-capacidades.md`).
 - **Fase 5 — cierre integral:** `-race` verificado en CI Linux y limitación local `android/arm64`
   documentada (`docs/operatividad/bloqueo-race-arm64.md`).
-- **Correcciones forenses F-01–F-10 — implementadas y verificadas localmente (v0.5.1, 2026-12-25);
-  publicación remota pendiente de credenciales:** integridad M3U, detección M3U, Xtream,
-  métricas/dedup, límite de transporte, W3U, post-rename y truncamiento; evidencia en
+- **Correcciones forenses F-01–F-10 — implementadas, verificadas localmente y publicadas como
+  `v0.5.1` el 2026-12-25:** integridad M3U, detección M3U, Xtream, métricas/dedup, límite de
+  transporte, W3U, post-rename y truncamiento; N-04 cerrado en CI Linux (`go test -race`, run
+  [51820480018](https://github.com/guigerdts/ScannerIPTV/actions/runs/51820480018) sobre `1bf9eb6`); evidencia en
   `docs/operatividad/2026-12-25-correcciones-forenses-f01-f10.md`.
 
 ## 24. Estado histórico de aprobación de Fase 1
