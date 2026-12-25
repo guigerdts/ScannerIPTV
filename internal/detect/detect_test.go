@@ -157,10 +157,17 @@ func TestDetectExtensionIsOnlyAHint(t *testing.T) {
 }
 
 func TestDetectConfidenceThreshold(t *testing.T) {
-	// Un #EXTM3U solo es evidencia débil (0.6): con umbral 0.8 no alcanza.
+	// F-02: un #EXTM3U solo es candidato M3U con confianza suficiente para el
+	// umbral por defecto (0.8); el parser completo decide vacío/incompleto/válido.
 	d := New(0.8).Detect([]byte("#EXTM3U\nhttp://h/a\n"), hdr(), "x")
+	if d.Kind != contract.KindPlaylistM3U {
+		t.Fatalf("#EXTM3U debe aceptarse con umbral 0.8: %s", d.Kind)
+	}
+	// El umbral sigue siendo configurable: por encima de la confianza del
+	// candidato, se degrada a unknown.
+	d = New(0.9).Detect([]byte("#EXTM3U\nhttp://h/a\n"), hdr(), "x")
 	if d.Kind != contract.KindUnknown {
-		t.Fatalf("baja confianza debe degradar a unknown: %s", d.Kind)
+		t.Fatalf("umbral 0.9 debe degradar el candidato: %s", d.Kind)
 	}
 	d = New(0.5).Detect([]byte("#EXTM3U\nhttp://h/a\n"), hdr(), "x")
 	if d.Kind != contract.KindPlaylistM3U {
@@ -178,5 +185,42 @@ func TestDetectBOMAndContentType(t *testing.T) {
 	}
 	if d := New(0.4).Detect(nil, hdr("Content-Type", "video/mp2t"), "x"); d.Kind != contract.KindDirectStream {
 		t.Fatalf("con umbral bajo el content-type de medio se acepta: %s", d.Kind)
+	}
+}
+
+// F-02: #EXTM3U es señal suficiente de candidato M3U; el parser decide después
+// si la lista es válida, vacía o incompleta. #EXTINF puede estar más allá del
+// sniff inicial (comentarios largos).
+func TestDetectM3UCandidateBeyondSniff(t *testing.T) {
+	candidate := "#EXTM3U\nhttp://h/a\n"
+	if d := New(0.8).Detect([]byte(candidate), hdr(), "x"); d.Kind != contract.KindPlaylistM3U {
+		t.Fatalf("candidato #EXTM3U no detectado con umbral 0.8: %s conf=%.2f ev=%v", d.Kind, d.Confidence, d.Evidence)
+	}
+	// Umbral configurable por encima de la confianza del candidato.
+	if d := New(0.9).Detect([]byte(candidate), hdr(), "x"); d.Kind != contract.KindUnknown {
+		t.Fatalf("umbral 0.9 debía rechazar el candidato de confianza menor: %s conf=%.2f", d.Kind, d.Confidence)
+	}
+
+	var sb strings.Builder
+	sb.WriteString("#EXTM3U\n")
+	for sb.Len() < DefaultSniffBytes+40<<10 {
+		sb.WriteString("# comentario largo de relleno\n")
+	}
+	sb.WriteString("#EXTINF:-1,Canal Tardío\nhttp://h/tarde.m3u8\n")
+	d := New(0.8).Detect([]byte(sb.String()), hdr(), "lista")
+	if d.Kind != contract.KindPlaylistM3U || d.Confidence < 0.8 {
+		t.Fatalf("#EXTM3U con #EXTINF más allá del sniff debe ser candidato M3U: %s conf=%.2f ev=%v",
+			d.Kind, d.Confidence, d.Evidence)
+	}
+}
+
+func TestDetectHTMLOrJSONWithM3UTextIsNotM3U(t *testing.T) {
+	html := "<!DOCTYPE html><html><body><pre>#EXTM3U\n#EXTINF:-1,x</pre></body></html>"
+	if d := New(0.8).Detect([]byte(html), hdr("Content-Type", "text/html"), "x"); d.Kind == contract.KindPlaylistM3U {
+		t.Fatalf("HTML no debe clasificarse M3U: %s", d.Kind)
+	}
+	js := `{"note":"#EXTM3U\n#EXTINF:-1,x","channels":[]}`
+	if d := New(0.8).Detect([]byte(js), hdr("Content-Type", "application/json"), "x"); d.Kind == contract.KindPlaylistM3U {
+		t.Fatalf("JSON no debe clasificarse M3U: %s", d.Kind)
 	}
 }

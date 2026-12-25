@@ -83,11 +83,14 @@ type ResultPage struct {
 	// el informe y la procedencia solo conservan forma redactada y huella (D6).
 	indexSourceURL  string
 	indexSourceKind string
-	Next            *Page
-	Partial         bool
-	Quota           QuotaState
-	SourceEvidence  []SourceEvidence
-	StopReason      string
+	// cachedExtraction indica que la página se armó con una extracción ya
+	// existente en la caché del proveedor, sin trabajo físico nuevo.
+	cachedExtraction bool
+	Next             *Page
+	Partial          bool
+	Quota            QuotaState
+	SourceEvidence   []SourceEvidence
+	StopReason       string
 }
 
 // Provider es obligatorio para todo proveedor; las capacidades son opcionales.

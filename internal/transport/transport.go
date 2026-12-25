@@ -1,6 +1,12 @@
 // Package transport implementa la capa HTTP aprobada: una sola petición por llamada,
 // guarda SSRF en el dial (y por tanto en cada redirección), límites de bytes y
 // clasificación de errores. El reintento vive en la capa de validación.
+//
+// Si FetchRequest.MaxBytes > 0, Get y GetDetailed envuelven el cuerpo con
+// limitBody: leer hasta MaxBytes bytes funciona (incluido EOF exacto en ese
+// límite) y el siguiente byte devuelve el error tipado limit.bytes (Class limit,
+// no reintentable). El límite se aplica tras la descompresión y antes de
+// firstByteBody/idleBody, que quedan por encima.
 package transport
 
 import (
@@ -20,6 +26,7 @@ import (
 
 	"scanneriptv/internal/apperr"
 	"scanneriptv/internal/contract"
+	"scanneriptv/internal/product"
 	"scanneriptv/internal/urlutil"
 )
 
@@ -38,8 +45,10 @@ type Settings struct {
 	DialObserver func(net.IP)
 }
 
-// DefaultUserAgent se usa solo si la entrada no exige uno propio.
-const DefaultUserAgent = "iptvscan/0.2 (autonomous local scanner)"
+// defaultUserAgent se usa solo si la entrada no exige uno propio. Es el nombre
+// del producto sin versión: los llamadores que conocen la versión efectiva deben
+// pasar product.UserAgent(Version()) explícitamente.
+func defaultUserAgent() string { return product.UserAgent("") }
 
 // Fetcher implementa contract.Fetcher con una sola petición por llamada.
 type Fetcher struct {
@@ -55,7 +64,7 @@ func New(s Settings) *Fetcher {
 		s.MaxRedirects = 0
 	}
 	if s.UserAgent == "" {
-		s.UserAgent = DefaultUserAgent
+		s.UserAgent = defaultUserAgent()
 	}
 	guard := urlutil.NewGuard(s.AllowLoopback, s.DNS)
 
@@ -235,7 +244,7 @@ func (f *Fetcher) Get(ctx context.Context, req contract.FetchRequest) (*contract
 		Header:   resp.Header,
 		FinalURL: final,
 	}
-	out.Body = newFirstByteBody(newIdleBody(resp.Body, f.settings.Read), started, out)
+	out.Body = newFirstByteBody(newIdleBody(limitBody(resp.Body, req.MaxBytes), f.settings.Read), started, out)
 	return out, nil
 }
 
@@ -281,7 +290,7 @@ func (f *Fetcher) GetDetailed(ctx context.Context, req contract.FetchRequest) (*
 		Header:   resp.Header,
 		FinalURL: final,
 	}
-	out.Body = newFirstByteBody(newIdleBody(resp.Body, f.settings.Read), started, out)
+	out.Body = newFirstByteBody(newIdleBody(limitBody(resp.Body, req.MaxBytes), f.settings.Read), started, out)
 	return out, nil
 }
 

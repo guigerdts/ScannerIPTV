@@ -18,6 +18,7 @@ import (
 	"scanneriptv/internal/config"
 	"scanneriptv/internal/contract"
 	"scanneriptv/internal/detect"
+	"scanneriptv/internal/discovery"
 	"scanneriptv/internal/epg"
 	"scanneriptv/internal/jobs"
 	"scanneriptv/internal/journal"
@@ -51,10 +52,18 @@ type Options struct {
 // Report resume la corrida.
 type Report struct {
 	Exportable int
-	Entries    int
-	States     map[contract.State]int
-	// Verdicts son los veredictos ya calculados por el validador (T1.3). Permiten
-	// construir el resumen de validación del informe sin reimplementar classify.
+	// Entries son las apariciones leídas (incluidas duplicadas); UniqueEntries
+	// las claves exactas distintas (URL + cabeceras + tvg-id), Duplicates las
+	// apariciones repetidas y Validated las efectivamente validadas.
+	Entries       int
+	UniqueEntries int
+	Duplicates    int
+	Validated     int
+	States        map[contract.State]int
+	// Verdicts son los veredictos únicos ya calculados por el validador (T1.3).
+	// Permiten construir el resumen de validación del informe sin reimplementar
+	// classify. Los duplicados reutilizan el veredicto y solo se registran en el
+	// journal con meta.duplicate_url.
 	Verdicts []contract.Verdict
 	Partial  bool
 	Warnings int
@@ -83,6 +92,7 @@ func Run(ctx context.Context, opt Options) (int, Report) {
 		Read:          opt.Config.Transport.ReadTimeout.Std(),
 		MaxRedirects:  opt.Config.Transport.MaxRedirects,
 		KeepAlive:     opt.Config.Transport.KeepAlive,
+		UserAgent:     discovery.UserAgent(opt.Version),
 	})
 	router := routerFetcher{remote: fetcher}
 
@@ -171,6 +181,24 @@ func Run(ctx context.Context, opt Options) (int, Report) {
 		}
 	}
 
+	// F-04: deduplicación exacta antes de validar. Un duplicado (misma URL
+	// efectiva, cabeceras y tvg-id) no dispara red ni probes: reutiliza el
+	// veredicto del primer canal con esa clave y conserva su aparición en el
+	// journal con meta.duplicate_url.
+	uniqueChannels := make([]contract.Channel, 0, len(all))
+	slotByKey := make(map[string]int, len(all))
+	slotOf := make([]int, len(all))
+	for i, ch := range all {
+		key := ch.URL + "\x00" + headersKey(ch.HTTP) + "\x00" + tvgID(ch)
+		slot, ok := slotByKey[key]
+		if !ok {
+			slot = len(uniqueChannels)
+			slotByKey[key] = slot
+			uniqueChannels = append(uniqueChannels, ch)
+		}
+		slotOf[i] = slot
+	}
+
 	validator := newValidator(opt.Config, router)
 	policy := classify.New(classify.Options{IncludeWarnings: opt.IncludeWarn, Strict: opt.Strict})
 	exec := jobs.New(jobs.Options{
@@ -178,11 +206,11 @@ func Run(ctx context.Context, opt Options) (int, Report) {
 		StallTimeout: opt.Config.Jobs.StallTimeout.Std(),
 	})
 
-	verdicts := make([]contract.Verdict, 0, len(all))
-	err = jobs.Run(ctx, exec, len(all),
-		func(i int) string { return hostOf(all[i].URL) },
+	uniqueVerdicts := make([]contract.Verdict, len(uniqueChannels))
+	err = jobs.Run(ctx, exec, len(uniqueChannels),
+		func(i int) string { return hostOf(uniqueChannels[i].URL) },
 		func(wctx context.Context, i int, progress func()) (contract.Verdict, error) {
-			v := validator.validate(wctx, all[i], progress)
+			v := validator.validate(wctx, uniqueChannels[i], progress)
 			return v, nil
 		},
 		func(i int, v contract.Verdict, jerr error) {
@@ -192,13 +220,13 @@ func Run(ctx context.Context, opt Options) (int, Report) {
 				// veredicto parcial (evidencia, intentos y estado de la operación)
 				// y solo se añade la causa real del timeout cuando falta.
 				if v.Channel.URL == "" {
-					v.Channel = all[i]
+					v.Channel = uniqueChannels[i]
 				}
 				if v.Err == nil {
 					v.Err = apperr.AsError(jerr)
 				}
 			}
-			verdicts = append(verdicts, v)
+			uniqueVerdicts[i] = v
 		})
 	if err != nil {
 		rep.Cancelled = true
@@ -207,52 +235,65 @@ func Run(ctx context.Context, opt Options) (int, Report) {
 		return 3, rep
 	}
 
-	// Advertencias de metadatos y duplicados exactos (URL + cabeceras + tvg-id).
-	seenURLs := map[string]bool{}
+	// Advertencias de metadatos y nombres duplicados sobre los canales únicos.
 	seenNames := map[string]bool{}
-	var exportable []contract.Channel
-	for i := range verdicts {
-		v := &verdicts[i]
-		addMetadataWarnings(v, guide, guideGiven)
-		key := v.Channel.URL + "\x00" + headersKey(v.Channel.HTTP) + "\x00" + tvgID(v.Channel)
-		if seenURLs[key] {
-			// El duplicado exacto no se exporta, pero la advertencia debe quedar
-			// registrada: no se descarta en silencio.
-			v.Warnings = append(v.Warnings, contract.Warning{Code: contract.MetaDuplicateURL, Class: contract.WarningMetadata})
-			// Las advertencias del duplicado quedan registradas en el journal y en
-			// el resumen; solo se omite su exportación. El veredicto conserva su
-			// estado y nivel reales: nunca se escribe un estado vacío.
-			v.State, v.Level = policy.Classify(v.Evidence, v.Warnings, v.Err)
-			rep.States[v.State]++
-			rep.Warnings += len(v.Warnings)
-			if err := jr.Verdict(*v); err != nil {
-				fmt.Fprintf(opt.Stderr, "error: journal: %v\n", err)
-			}
-			continue
+	for i := range uniqueVerdicts {
+		v := &uniqueVerdicts[i]
+		if v.Channel.URL == "" {
+			v.Channel = uniqueChannels[i]
 		}
-		seenURLs[key] = true
+		addMetadataWarnings(v, guide, guideGiven)
 		if seenNames[v.Channel.Name] {
 			v.Warnings = append(v.Warnings, contract.Warning{Code: contract.MetaDuplicateName, Class: contract.WarningMetadata})
 		}
 		seenNames[v.Channel.Name] = true
 		// El estado no cambia por advertencias de metadatos; se reclasifica igual.
 		v.State, v.Level = policy.Classify(v.Evidence, v.Warnings, v.Err)
-		rep.States[v.State]++
-		rep.Warnings += len(v.Warnings)
-		// D5 decide la exportación por capacidad técnica: solo FUNCIONAL (o
-		// FUNCIONAL CON ADVERTENCIAS con --include-warnings). La responsabilidad
-		// legal del uso de la lista corresponde al usuario.
-		if policy.Export(v.State) {
-			exportable = append(exportable, v.Channel)
+	}
+
+	// Un veredicto y un export por clave única; cada aparición repetida queda
+	// registrada en el journal con meta.duplicate_url, sin sumar estado ni
+	// revalidar. Los contadores y la exportación reflejan canales únicos.
+	emittedSlot := make([]bool, len(uniqueChannels))
+	exportable := make([]contract.Channel, 0, len(uniqueChannels))
+	for i := range all {
+		slot := slotOf[i]
+		v := uniqueVerdicts[slot]
+		if !emittedSlot[slot] {
+			emittedSlot[slot] = true
+			rep.States[v.State]++
+			rep.Warnings += len(v.Warnings)
+			// D5 decide la exportación por capacidad técnica: solo FUNCIONAL (o
+			// FUNCIONAL CON ADVERTENCIAS con --include-warnings). La responsabilidad
+			// legal del uso de la lista corresponde al usuario.
+			if policy.Export(v.State) {
+				exportable = append(exportable, v.Channel)
+			}
+			if err := jr.Verdict(v); err != nil {
+				fmt.Fprintf(opt.Stderr, "error: journal: %v\n", err)
+			}
+			continue
 		}
-		if err := jr.Verdict(*v); err != nil {
+		dup := v
+		dup.Channel = all[i]
+		dup.Warnings = nil
+		addMetadataWarnings(&dup, guide, guideGiven)
+		dup.Warnings = append(dup.Warnings, contract.Warning{Code: contract.MetaDuplicateURL, Class: contract.WarningMetadata})
+		dup.State, dup.Level = policy.Classify(dup.Evidence, dup.Warnings, dup.Err)
+		// El marcador de duplicado cuenta una vez; los metadatos repetidos ya
+		// están representados por el veredicto único y no se vuelven a sumar.
+		rep.Warnings++
+		if err := jr.Verdict(dup); err != nil {
 			fmt.Fprintf(opt.Stderr, "error: journal: %v\n", err)
 		}
 	}
 
 	rep.Entries = len(all)
+	rep.UniqueEntries = len(uniqueChannels)
+	rep.Duplicates = len(all) - len(uniqueChannels)
+	rep.Validated = len(uniqueVerdicts)
 	rep.Exportable = len(exportable)
-	rep.Verdicts = verdicts
+	rep.Verdicts = uniqueVerdicts
 	partial := len(failed)+len(truncated) > 0
 	rep.Partial = partial
 	jr.Partial(failed, truncated)
@@ -306,7 +347,7 @@ func publish(ctx context.Context, path string, chs []contract.Channel) error {
 	return atomicfile.PublishContext(ctx, path, func(out io.Writer) error {
 		return w.Write(ctx, out, chs)
 	}, func(b []byte) error {
-		n, err := m3u.Verify(bytes.NewReader(b), false)
+		n, err := m3u.Verify(bytes.NewReader(b), true)
 		if err != nil {
 			return err
 		}

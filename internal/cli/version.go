@@ -9,12 +9,12 @@ import (
 // buildVersion es la versión numérica efectiva, única fuente de identificación
 // del producto. Los builds oficiales la inyectan con:
 //
-//	-ldflags "-X scanneriptv/internal/cli.buildVersion=0.5.0"
+//	-ldflags "-X scanneriptv/internal/cli.buildVersion=0.5.1"
 //
 // Sin inyección, el valor de desarrollo es devVersion.
 var buildVersion = devVersion
 
-const devVersion = "0.5.0-dev"
+const devVersion = "0.5.1-dev"
 
 // Version devuelve la versión numérica efectiva, sin nombre de producto. La
 // usan el comando `version`, el journal/metadatos de ejecución y el User-Agent.

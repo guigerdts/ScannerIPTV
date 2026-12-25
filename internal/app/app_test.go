@@ -413,10 +413,10 @@ func TestRunCountsDuplicateURLCWarning(t *testing.T) {
 	_, one := Run(context.Background(), Options{Config: cfg, Inputs: []source.Input{{Ref: write(1)}}, Stderr: io.Discard})
 	_, two := Run(context.Background(), Options{Config: cfg, Inputs: []source.Input{{Ref: write(2)}}, Stderr: io.Discard})
 
-	// Cada veredicto aporta las mismas advertencias de metadatos; el duplicado
-	// añade exactamente una meta.duplicate_url.
-	if two.Warnings != 2*one.Warnings+1 {
-		t.Fatalf("advertencias: 1 entrada=%d, 2 entradas=%d; se esperaba %d", one.Warnings, two.Warnings, 2*one.Warnings+1)
+	// F-04: el duplicado reutiliza el veredicto único y ya no repite sus
+	// advertencias de metadatos; solo añade exactamente una meta.duplicate_url.
+	if two.Warnings != one.Warnings+1 {
+		t.Fatalf("advertencias: 1 entrada=%d, 2 entradas=%d; se esperaba %d", one.Warnings, two.Warnings, one.Warnings+1)
 	}
 
 	// Regresión GGA: el duplicado se clasifica antes de continuar; ningún veredicto
@@ -441,5 +441,101 @@ func TestRunCountsDuplicateURLCWarning(t *testing.T) {
 	}
 	if n := summary.States["state(0)"]; n != 0 {
 		t.Fatalf("el journal registró %d estados vacíos", n)
+	}
+}
+
+// F-01: la publicación principal verifica en modo estricto y neutraliza metadatos
+// maliciosos; una URL inválida no deja artefacto alguno.
+func TestPublishSanitizesMetadataAndRejectsUnsafeURL(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "out.m3u")
+	ch := contract.Channel{
+		Seq:  1,
+		Name: "Canal\r\n#EXTINF:-1,Inyectado\r\nhttp://evil.example/x",
+		Attrs: []contract.Attribute{
+			{Key: "tvg-id", Value: "id\"x"},
+			{Key: "group-title", Value: "G\nhttp://evil.example/g"},
+		},
+		URL: "http://good.example/live.ts",
+	}
+	if err := publish(context.Background(), path, []contract.Channel{ch}); err != nil {
+		t.Fatalf("publish: %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	entries := 0
+	for _, line := range strings.Split(text, "\n") {
+		if strings.HasPrefix(line, "#EXTINF") {
+			entries++
+		}
+		if strings.HasPrefix(line, "http://evil.example") {
+			t.Fatalf("URL inyectada como línea:\n%s", text)
+		}
+	}
+	if entries != 1 {
+		t.Fatalf("entrada inyectada (líneas #EXTINF=%d):\n%s", entries, text)
+	}
+	if !strings.Contains(text, ch.URL) {
+		t.Fatalf("URL legítima ausente:\n%s", text)
+	}
+	badPath := filepath.Join(t.TempDir(), "bad.m3u")
+	bad := contract.Channel{Seq: 1, Name: "X", URL: "http://good.example/x\nhttp://evil.example/y"}
+	if err := publish(context.Background(), badPath, []contract.Channel{bad}); err == nil {
+		t.Fatal("URL con salto de línea debe fallar")
+	}
+	if _, err := os.Stat(badPath); !os.IsNotExist(err) {
+		t.Fatalf("no debe quedar artefacto tras fallo de verificación: %v", err)
+	}
+}
+
+// F-07: W3U es un formato no soportado explícito y no convierte la corrida en
+// parcial ni se suma a las fuentes fallidas; un fallo real sí lo hace.
+func TestRunW3UUnsupportedIsNotPartial(t *testing.T) {
+	dir := t.TempDir()
+	valid := filepath.Join(dir, "lista.m3u")
+	if err := os.WriteFile(valid, []byte("#EXTM3U\n#EXTINF:-1,Canal\nhttp://127.0.0.1:1/dead.ts\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	w3uPath := filepath.Join(dir, "portal.w3u")
+	if err := os.WriteFile(w3uPath, []byte(`{"w3u":{"channels":[]}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bad := filepath.Join(dir, "mala.m3u")
+	if err := os.WriteFile(bad, []byte("no es una lista"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	out := filepath.Join(t.TempDir(), "ListaIPTV.m3u")
+	cfg := testConfig(t)
+	var stderr strings.Builder
+	code, rep := Run(context.Background(), Options{
+		Config: cfg, Inputs: []source.Input{{Ref: valid}, {Ref: w3uPath}},
+		Output: out, Version: "test", Stderr: &stderr,
+	})
+	// El único canal es inalcanzable, así que no hay exportables y el código es 1;
+	// lo que se prueba es que W3U no aporta fallo/parcialidad.
+	if code != 1 {
+		t.Fatalf("exit %d, stderr:\n%s", code, stderr.String())
+	}
+	if rep.Partial {
+		t.Fatalf("W3U no debe marcar la corrida como parcial: %+v", rep)
+	}
+	if strings.Contains(stderr.String(), "PARTIAL:") {
+		t.Fatalf("el resumen no debe declarar PARTIAL por W3U:\n%s", stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "w3u.unsupported") || !strings.Contains(stderr.String(), "no soportada") {
+		t.Fatalf("W3U debe nombrarse con precisión:\n%s", stderr.String())
+	}
+
+	// Un fallo real sí marca parcialidad y enumera la fuente fallida.
+	var stderr2 strings.Builder
+	_, rep2 := Run(context.Background(), Options{
+		Config: cfg, Inputs: []source.Input{{Ref: valid}, {Ref: w3uPath}, {Ref: bad}},
+		Output: filepath.Join(t.TempDir(), "out.m3u"), Version: "test", Stderr: &stderr2,
+	})
+	if !rep2.Partial || !strings.Contains(stderr2.String(), "PARTIAL:") {
+		t.Fatalf("una fuente inválida debe marcar parcialidad:\n%s", stderr2.String())
 	}
 }

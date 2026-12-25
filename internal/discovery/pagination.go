@@ -21,6 +21,9 @@ type PageProgress struct {
 	NextCursor string `json:"next_cursor,omitempty"`
 	Pages      int    `json:"pages"`
 	StopReason string `json:"stop_reason,omitempty"`
+	// Cached conserva si la consulta reutilizó una extracción ya contabilizada,
+	// para que la reanudación no la vuelva a contar como efectiva.
+	Cached bool `json:"cached,omitempty"`
 }
 
 func (p PageProgress) terminal() bool {

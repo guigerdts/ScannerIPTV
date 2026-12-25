@@ -4,12 +4,14 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"scanneriptv/internal/apperr"
 	"scanneriptv/internal/contract"
 	"scanneriptv/internal/transport"
 )
@@ -59,9 +61,10 @@ type cachedIndexDocument struct {
 }
 
 type cachedRobots struct {
-	policy *Robots
-	at     time.Time
-	last   time.Time
+	policy  *Robots
+	denyAll bool
+	at      time.Time
+	last    time.Time
 }
 
 // WebIndexOptions configura el proveedor. Indexes son URLs públicas declaradas;
@@ -348,6 +351,7 @@ func (w *WebIndex) search(ctx context.Context, q Query, page Page) (ResultPage, 
 		Candidates: cands, Channels: channels, Partial: ext.Truncated,
 		SourceEvidence: evidence, Quota: QuotaState{},
 		indexSourceURL: indexURL, indexSourceKind: ext.Kind.String(),
+		cachedExtraction: cachedExt,
 	}
 	moreIndexes := w.searchTpl != "" && strings.Contains(w.searchTpl, "{page}") ||
 		w.searchTpl == "" && n < len(indexes)
@@ -374,7 +378,7 @@ func (w *WebIndex) fetchIndexDocument(ctx context.Context, indexURL, ua string, 
 	}
 	w.mu.Unlock()
 	req := contract.FetchRequest{
-		URL: indexURL, Headers: contract.HTTPHeaders{UserAgent: ua}, MaxBytes: limit,
+		URL: indexURL, Headers: contract.HTTPHeaders{UserAgent: ua}, MaxBytes: limit + 1,
 	}
 	resp, err := doProviderGet(ctx, &w.retry, w.get, req, webStatusError)
 	if err != nil {
@@ -437,24 +441,46 @@ func (w *WebIndex) robotsAllows(ctx context.Context, raw string) error {
 	}
 	w.mu.Unlock()
 	if !fresh {
-		resp, gerr := w.get(ctx, contract.FetchRequest{URL: host + "/robots.txt", Headers: contract.HTTPHeaders{UserAgent: w.userAgent}})
-		var policy *Robots
-		if gerr == nil {
-			data, rerr := io.ReadAll(io.LimitReader(resp.Body, robotsMaxBytes))
+		// RFC 9309 §2.3.1: 4xx (salvo 429, que es un límite activo) significa
+		// «sin restricciones»; 5xx, 429 o fallo de red significan «todo prohibido».
+		// Antes se parseaba el cuerpo vacío de un 5xx como allow-all (fail-open).
+		policy := &Robots{}
+		denyAll := false
+		resp, gerr := w.get(ctx, contract.FetchRequest{
+			URL: host + "/robots.txt", Headers: contract.HTTPHeaders{UserAgent: w.userAgent},
+			MaxBytes: robotsMaxBytes + 1,
+		})
+		if gerr != nil {
+			ce := apperr.AsError(gerr)
+			// Un Fetcher que solo implementa Get devuelve 4xx como error tipado;
+			// se mantiene la misma semántica que con GetDetailed.
+			allow := ce != nil && strings.HasPrefix(ce.Code, "http.4") && ce.Code != "http.429"
+			denyAll = !allow
+		} else {
+			status := resp.Status
+			data, rerr := io.ReadAll(io.LimitReader(resp.Body, robotsMaxBytes+1))
 			_ = resp.Body.Close()
-			if rerr == nil {
-				policy = ParseRobots(data)
+			switch {
+			case status == http.StatusTooManyRequests || status >= 500:
+				denyAll = true
+			case status >= 400 && status < 500:
+				// 4xx: sin restricciones.
+			case status >= 200 && status < 300:
+				if rerr != nil || len(data) > robotsMaxBytes {
+					denyAll = true
+				} else {
+					policy = ParseRobots(data)
+				}
+			default:
+				denyAll = true
 			}
 		}
-		if policy == nil {
-			policy = &Robots{} // sin robots legible: política neutra, nunca evasión
-		}
-		cache = cachedRobots{policy: policy, at: w.now()}
+		cache = cachedRobots{policy: policy, denyAll: denyAll, at: w.now()}
 		w.mu.Lock()
 		w.robots[host] = cache
 		w.mu.Unlock()
 	}
-	if !cache.policy.Allowed(u.Path, w.userAgent) {
+	if cache.denyAll || !cache.policy.Allowed(u.Path, w.userAgent) {
 		return NewError(contract.ClassLimit, "provider", "robots.disallowed", false,
 			fmt.Sprintf("robots.txt no permite %s", u.Path), nil)
 	}

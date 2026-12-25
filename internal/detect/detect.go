@@ -108,21 +108,31 @@ func classifyText(body []byte, hdr http.Header, sniff int) (contract.Kind, float
 	text := body[:limit]
 	upper := bytes.ToUpper(text)
 
+	// Un documento que empieza por marca de marcado o JSON no es una lista M3U,
+	// aunque su texto contenga la cadena «#EXTM3U» (por ejemplo dentro de un
+	// <pre> o de una cadena JSON).
+	trimmed := bytes.TrimSpace(text)
+	structured := len(trimmed) > 0 &&
+		(trimmed[0] == '<' || trimmed[0] == '{' || trimmed[0] == '[')
+
 	// Manifest HLS: master vs media.
-	if bytes.Contains(upper, []byte("#EXT-X-STREAM-INF")) {
+	if !structured && bytes.Contains(upper, []byte("#EXT-X-STREAM-INF")) {
 		return contract.KindHLSMaster, 0.99, []string{"tag:#EXT-X-STREAM-INF"}
 	}
-	if bytes.Contains(upper, []byte("#EXT-X-TARGETDURATION")) ||
+	if !structured && (bytes.Contains(upper, []byte("#EXT-X-TARGETDURATION")) ||
 		bytes.Contains(upper, []byte("#EXT-X-MEDIA-SEQUENCE")) ||
-		bytes.Contains(upper, []byte("#EXT-X-PLAYLIST-TYPE")) {
+		bytes.Contains(upper, []byte("#EXT-X-PLAYLIST-TYPE"))) {
 		return contract.KindHLSMedia, 0.98, []string{"tag:#EXT-X-TARGETDURATION"}
 	}
-	hasM3U := bytes.Contains(upper, []byte("#EXTM3U"))
+	hasM3U := !structured && bytes.Contains(upper, []byte("#EXTM3U"))
 	if hasM3U && bytes.Contains(upper, []byte("#EXTINF")) {
 		return contract.KindPlaylistM3U, 0.97, []string{"tag:#EXTM3U", "tag:#EXTINF"}
 	}
 	if hasM3U {
-		return contract.KindPlaylistM3U, 0.6, []string{"tag:#EXTM3U sin #EXTINF"}
+		// Candidato suficiente por sí solo: el parser completo decide si la lista
+		// es válida, vacía o incompleta. No depende de que #EXTINF caiga dentro
+		// del sniff (comentarios largos o preámbulos pueden empujarlo más allá).
+		return contract.KindPlaylistM3U, 0.85, []string{"tag:#EXTM3U", "candidato: el parser decide"}
 	}
 
 	// XML: DASH y XMLTV.
@@ -141,7 +151,6 @@ func classifyText(body []byte, hdr http.Header, sniff int) (contract.Kind, float
 	}
 
 	// JSON: Xtream sí; W3U se reconoce como formato no soportado (D8).
-	trimmed := bytes.TrimSpace(text)
 	if len(trimmed) > 0 && (trimmed[0] == '{' || trimmed[0] == '[') {
 		if bytes.Contains(trimmed, []byte(`"user_info"`)) ||
 			bytes.Contains(trimmed, []byte(`"server_info"`)) ||

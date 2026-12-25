@@ -467,3 +467,48 @@ func keysOf(m map[string]Reference) []string {
 	}
 	return out
 }
+
+// F-02: delegar al parser y distinguir diagnósticos M3U.
+func TestExtractM3UDiagnostics(t *testing.T) {
+	// Solo cabecera: lista vacía diagnosticada, no not_a_list.
+	empty := Extract(ExtractionInput{Body: []byte("#EXTM3U\n"), ContentType: "audio/x-mpegurl"})
+	if empty.Kind != contract.KindPlaylistM3U || empty.Document != "playlist" {
+		t.Fatalf("solo #EXTM3U debe clasificarse playlist: %+v", empty)
+	}
+	if empty.State != ExtractEmpty || empty.Code != "header_only" {
+		t.Fatalf("solo #EXTM3U: estado=%q código=%q, quiero empty/header_only", empty.State, empty.Code)
+	}
+	if empty.Diagnostic.Phase != "m3u.parse" || empty.Diagnostic.Code != "header_only" {
+		t.Fatalf("diagnóstico = %+v", empty.Diagnostic)
+	}
+
+	// Lista declarada con contenido no-entrada: estado empty con empty_list.
+	emptyList := Extract(ExtractionInput{Body: []byte("#EXTM3U\n# comentario\n"), ContentType: "audio/x-mpegurl"})
+	if emptyList.State != ExtractEmpty || emptyList.Code != "empty_list" || emptyList.Class != contract.ClassFormat {
+		t.Fatalf("lista sin entradas: estado=%q código=%q clase=%q", emptyList.State, emptyList.Code, emptyList.Class)
+	}
+
+	// Entrada incompleta: #EXTINF sin URL.
+	incomplete := Extract(ExtractionInput{Body: []byte("#EXTM3U\n#EXTINF:-1,Canal cortado\n"), ContentType: "audio/x-mpegurl"})
+	if incomplete.State != ExtractParseError || incomplete.Code != "incomplete_entry" || incomplete.Class != contract.ClassFormat {
+		t.Fatalf("entrada incompleta: estado=%q código=%q clase=%q", incomplete.State, incomplete.Code, incomplete.Class)
+	}
+
+	// 40 KiB de comentarios entre cabecera y primer #EXTINF: los canales se extraen.
+	var sb strings.Builder
+	sb.WriteString("#EXTM3U\n")
+	for sb.Len() < 40<<10 {
+		sb.WriteString("# comentario de relleno\n")
+	}
+	sb.WriteString("#EXTINF:-1,Canal Uno\nhttp://h/uno.m3u8\n")
+	long := Extract(ExtractionInput{Body: []byte(sb.String()), ContentType: "audio/x-mpegurl", BaseURL: "http://h/"})
+	if long.State != ExtractExtracted || len(long.Channels) != 1 || long.Channels[0].Name != "Canal Uno" {
+		t.Fatalf("comentarios largos: estado=%q canales=%d", long.State, len(long.Channels))
+	}
+
+	// Documento truncado con #EXTINF incompleto: conserva size_exceeded y truncado.
+	trunc := Extract(ExtractionInput{Body: []byte("#EXTM3U\n#EXTINF:-1,Cortado"), ContentType: "audio/x-mpegurl", Truncated: true})
+	if !trunc.Truncated || trunc.Code != "size_exceeded" {
+		t.Fatalf("truncado: %+v", trunc)
+	}
+}

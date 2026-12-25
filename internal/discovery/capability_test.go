@@ -228,13 +228,23 @@ func TestIPTVIndexGeneratedQueriesReuseDownloadAndMetrics(t *testing.T) {
 		t.Fatalf("se esperaban consultas generadas, got %d", queries)
 	}
 	m := rep.Metrics
-	if m.QueriesExecuted != queries || m.PhysicalDownloads != 1 || m.DocumentsHandled != 1 ||
+	if m.QueriesExecuted != queries || m.QueriesEffective != 1 || m.QueriesCached != queries-1 ||
+		m.PhysicalDownloads != 1 || m.DocumentsHandled != 1 ||
 		m.UniqueSources != 1 || m.UniqueChannels != 3 {
-		t.Fatalf("métricas = %#v (queries=%d), quiero consultas=%d downloads=1 docs=1 sources=1 unique=3",
-			m, queries, queries)
+		t.Fatalf("métricas = %#v (queries=%d), quiero consultas=%d efectivas=1 cacheadas=%d downloads=1 docs=1 sources=1 unique=3",
+			m, queries, queries, queries-1)
 	}
-	if m.ExtractedChannels != queries*3 {
-		t.Fatalf("extraídos = %d, quiero %d (consultas×canales)", m.ExtractedChannels, queries*3)
+	// F-03: la extracción cacheada se cuenta una sola vez (3 únicos extraídos),
+	// no una vez por cada consulta semilla.
+	if m.ExtractedChannels != 3 || m.ExtractedUniqueChannels != 3 || m.DuplicateChannels != 0 ||
+		m.LimitedChannels != 0 || m.EmittedChannels != 3 {
+		t.Fatalf("canales del índice = %#v, quiero extraídos=3 únicos=3 duplicados=0 limitados=0 emitidos=3", m)
+	}
+	p := rep.Providers[0]
+	if p.Queries != queries || p.EffectiveQueries != 1 || p.CachedQueries != queries-1 ||
+		p.Channels != 3 || p.UniqueChannels != 3 {
+		t.Fatalf("métricas del proveedor = %#v, quiero queries=%d efectivas=1 cacheadas=%d canales=3 únicos=3",
+			p, queries, queries-1)
 	}
 	data, err := os.ReadFile(filepath.Join(dir, "run-index-dedup", "report.json"))
 	if err != nil {

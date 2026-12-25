@@ -54,6 +54,7 @@ func runCatalogProject(args []string, stdout, stderr io.Writer) int {
 		Read:          cfg.Transport.ReadTimeout.Std(),
 		MaxRedirects:  cfg.Transport.MaxRedirects,
 		KeepAlive:     cfg.Transport.KeepAlive,
+		UserAgent:     userAgent(),
 	})
 	res := source.Load(ctx, source.Settings{
 		Fetcher:       fetcher,

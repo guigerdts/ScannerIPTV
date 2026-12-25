@@ -12,11 +12,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/url"
 	"strconv"
 	"strings"
 
 	"scanneriptv/internal/apperr"
 	"scanneriptv/internal/contract"
+	"scanneriptv/internal/m3u"
 )
 
 // defaultMaxBytes es el tope de lectura del catálogo cuando el llamador no fija uno.
@@ -104,21 +106,36 @@ func FetchCatalog(ctx context.Context, f contract.Fetcher, c Credentials, maxByt
 			// Sin stream_id no hay URL defendible: la entrada no se acepta.
 			continue
 		}
-		out.Channels = append(out.Channels, buildChannel(c, s, id, len(out.Channels), names, src))
+		ch, berr := buildChannel(c, s, id, len(out.Channels), names, src)
+		if berr != nil {
+			return Catalog{}, berr
+		}
+		out.Channels = append(out.Channels, ch)
 	}
 	return out, nil
 }
 
-// endpoint compone la URL de player_api.php sin escapar los valores.
+// endpoint compone la URL de player_api.php usando net/url: usuario, contraseña
+// y acción se codifican como query estándar. La URL de reproducción (StreamURL)
+// mantiene la regla del portal y no normaliza credenciales.
 func endpoint(c Credentials, action string) string {
-	return c.Scheme + "://" + c.Host + "/player_api.php?username=" + c.User +
-		"&password=" + c.Password + "&action=" + action
+	q := url.Values{}
+	q.Set("username", c.User)
+	q.Set("password", c.Password)
+	q.Set("action", action)
+	u := url.URL{
+		Scheme:   c.Scheme,
+		Host:     c.Host,
+		Path:     "/player_api.php",
+		RawQuery: q.Encode(),
+	}
+	return u.String()
 }
 
 // fetch realiza una petición acotada y devuelve el cuerpo. Todos los errores llevan
 // detalle redactado o texto fijo; nunca se propaga el mensaje crudo del fetcher.
 func fetch(ctx context.Context, f contract.Fetcher, rawURL string, maxBytes int64) ([]byte, error) {
-	resp, err := f.Get(ctx, contract.FetchRequest{URL: rawURL, MaxBytes: maxBytes})
+	resp, err := f.Get(ctx, contract.FetchRequest{URL: rawURL, MaxBytes: maxBytes + 1})
 	if err != nil {
 		return nil, fetchError(err, rawURL)
 	}
@@ -232,7 +249,7 @@ func requireArray(raw []byte) error {
 }
 
 // buildChannel convierte una fila en un canal del contrato.
-func buildChannel(c Credentials, s liveStream, id, seq int, cats map[string]string, src contract.SourceID) contract.Channel {
+func buildChannel(c Credentials, s liveStream, id, seq int, cats map[string]string, src contract.SourceID) (contract.Channel, error) {
 	attrs := make([]contract.Attribute, 0, 3)
 	if s.EPGChannel != "" {
 		attrs = append(attrs, contract.Attribute{Key: "tvg-id", Value: s.EPGChannel})
@@ -246,33 +263,21 @@ func buildChannel(c Credentials, s liveStream, id, seq int, cats map[string]stri
 		}
 	}
 
+	extinf, err := m3u.SynthesizeEXTINF(s.Name, attrs)
+	if err != nil {
+		return contract.Channel{}, apperr.New(contract.ClassFormat, "xtream", "channel.metadata",
+			false, "metadatos del canal no serializables de forma segura")
+	}
 	streamURL := StreamURL(c, id, "")
 	return contract.Channel{
 		Seq:       seq,
 		Name:      s.Name,
-		RawEXTINF: synthesizeEXTINF(s.Name, attrs),
+		RawEXTINF: extinf,
 		Attrs:     attrs,
 		RawURL:    streamURL,
 		URL:       streamURL,
 		Source:    src,
-	}
-}
-
-// synthesizeEXTINF arma la línea #EXTINF solo con los atributos existentes: nunca
-// emite comillas vacías. El nombre se conserva byte a byte.
-func synthesizeEXTINF(name string, attrs []contract.Attribute) string {
-	var b strings.Builder
-	b.WriteString("#EXTINF:-1")
-	for _, a := range attrs {
-		b.WriteString(" ")
-		b.WriteString(a.Key)
-		b.WriteString(`="`)
-		b.WriteString(a.Value)
-		b.WriteString(`"`)
-	}
-	b.WriteString(",")
-	b.WriteString(name)
-	return b.String()
+	}, nil
 }
 
 // flexNumber acepta un número JSON o una cadena: los portales Xtream no son

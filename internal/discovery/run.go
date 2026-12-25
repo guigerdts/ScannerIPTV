@@ -114,11 +114,19 @@ type ProviderReport struct {
 	Requirements []Requirement     `json:"requirements,omitempty"`
 	Executed     bool              `json:"executed,omitempty"`
 	Queries      int               `json:"queries"`
-	Candidates   int               `json:"candidates"`
-	Downloads    int               `json:"downloads,omitempty"`
-	DocsParsed   int               `json:"processed_documents,omitempty"`
-	InitError    string            `json:"init_error,omitempty"`
-	Error        string            `json:"error,omitempty"`
+	// EffectiveQueries y CachedQueries separan las consultas que hicieron
+	// trabajo físico fresco de las resueltas por una extracción ya contabilizada.
+	EffectiveQueries int `json:"effective_queries"`
+	CachedQueries    int `json:"cached_queries"`
+	// Channels y UniqueChannels son los canales en bruto y distintos extraídos
+	// para este proveedor (índices y documentos), no solo los entregados.
+	Channels       int    `json:"channels"`
+	UniqueChannels int    `json:"unique_channels"`
+	Candidates     int    `json:"candidates"`
+	Downloads      int    `json:"downloads,omitempty"`
+	DocsParsed     int    `json:"processed_documents,omitempty"`
+	InitError      string `json:"init_error,omitempty"`
+	Error          string `json:"error,omitempty"`
 }
 
 // QueryReport describe una consulta efectiva (o prevista en dry-run).
@@ -130,7 +138,10 @@ type QueryReport struct {
 	Pages      int        `json:"pages,omitempty"`
 	StopReason string     `json:"stop_reason,omitempty"`
 	Partial    bool       `json:"partial,omitempty"`
-	Error      string     `json:"error,omitempty"`
+	// Cached indica que la consulta se resolvió íntegramente reutilizando una
+	// extracción ya contabilizada (no hizo trabajo físico nuevo).
+	Cached bool   `json:"cached,omitempty"`
+	Error  string `json:"error,omitempty"`
 }
 
 // CandidateReport es un candidato admitido, con URL redactada (D6).
@@ -207,9 +218,16 @@ type TotalsReport struct {
 	Channels   int `json:"channels"`
 	// Repositories cuenta los candidatos-repositorio expandidos por árbol.
 	Repositories int `json:"repositories"`
-	// ChannelsExtracted cuenta los canales extraídos de los documentos, antes del
-	// tope de entrega. La diferencia con Channels es el trabajo acotado.
+	// ChannelsExtracted cuenta los canales en bruto extraídos de documentos e
+	// índices, una sola vez por extracción y antes de deduplicar o acotar. La
+	// diferencia con Channels es el trabajo acotado.
 	ChannelsExtracted int `json:"channels_extracted"`
+	// ChannelsExtractedUnique, ChannelsDuplicate y ChannelsLimited desglosan
+	// los extraídos: huellas distintas, repeticiones descartadas y canales
+	// retenidos por MaxChannels. Channels conserva los entregados (emitted).
+	ChannelsExtractedUnique int `json:"channels_extracted_unique"`
+	ChannelsDuplicate       int `json:"channels_duplicate"`
+	ChannelsLimited         int `json:"channels_limited"`
 	// Rejected cuenta referencias descartadas con motivo tipado.
 	Rejected int `json:"rejected,omitempty"`
 	// Truncated cuenta referencias/candidatos omitidos por límites sin procesarse
@@ -307,15 +325,26 @@ type ValidationSummary struct {
 	Observations  []ValidationObservationReport `json:"observations,omitempty"`
 }
 
-// MetricsReport separa explícitamente las ocho magnitudes del descubrimiento:
-// consultas ejecutadas, descargas físicas, documentos procesados, fuentes únicas,
-// canales extraídos, canales únicos, canales validados y canales exportados.
+// MetricsReport separa explícitamente las magnitudes del descubrimiento:
+// consultas ejecutadas (y cuántas fueron efectivas o cacheadas), descargas
+// físicas, documentos procesados, fuentes únicas, canales extraídos en bruto y
+// únicos, duplicados, limitados, emitidos, validados y exportados.
 type MetricsReport struct {
 	QueriesExecuted   int `json:"queries_executed"`
+	QueriesEffective  int `json:"queries_effective"`
+	QueriesCached     int `json:"queries_cached"`
 	PhysicalDownloads int `json:"physical_downloads"`
 	DocumentsHandled  int `json:"processed_documents"`
 	UniqueSources     int `json:"unique_sources"`
 	ExtractedChannels int `json:"extracted_channels"`
+	// ExtractedUniqueChannels cuenta huellas distintas entre los extraídos.
+	ExtractedUniqueChannels int `json:"extracted_unique_channels"`
+	DuplicateChannels       int `json:"duplicate_channels"`
+	LimitedChannels         int `json:"limited_channels"`
+	EmittedChannels         int `json:"emitted_channels"`
+	// UniqueChannels conserva la etiqueta histórica: huellas distintas entre
+	// todos los objetos de canal del informe (incluye limitados). Coincide con
+	// ExtractedUniqueChannels.
 	UniqueChannels    int `json:"unique_channels"`
 	ValidatedChannels int `json:"validated_channels"`
 	ExportedChannels  int `json:"exported_channels"`
@@ -582,6 +611,7 @@ func Run(ctx context.Context, opt RunOptions) (RunReport, error) {
 		emittedChFP:     seedEmittedChannels(rep.Channels),
 		indexSourceIdx:  seedIndexSources(rep.Sources),
 		indexSourceNode: map[string]string{},
+		indexSeen:       map[string]struct{}{},
 		nodeByFP:        map[string]string{},
 		limitDetail:     map[Reason]int{},
 		limitOverflow:   map[Reason]int{},
@@ -676,6 +706,7 @@ func Run(ctx context.Context, opt RunOptions) (RunReport, error) {
 			if progress.terminal() {
 				// La reanudación no repite páginas ya cerradas.
 				qr.Pages, qr.StopReason = progress.Pages, progress.StopReason
+				qr.Cached = progress.Cached
 				rep.Queries = append(rep.Queries, qr)
 				continue
 			}
@@ -683,6 +714,8 @@ func Run(ctx context.Context, opt RunOptions) (RunReport, error) {
 			if pageNum <= 0 {
 				pageNum = 1
 			}
+			queryPages := 0
+			allCached := true
 			cursor := Page{Number: pageNum, Cursor: progress.NextCursor}
 			seenCursors := map[string]struct{}{}
 			if cursor.Cursor != "" {
@@ -707,9 +740,11 @@ func Run(ctx context.Context, opt RunOptions) (RunReport, error) {
 					qr.Error = errorString(serr)
 					qr.StopReason = "provider_error"
 					providerFailed = true
+					allCached = false
 					break
 				}
 				qr.Pages++
+				queryPages++
 				progress.Pages++
 				qr.Candidates += len(res.Candidates)
 				if res.Partial {
@@ -721,8 +756,17 @@ func Run(ctx context.Context, opt RunOptions) (RunReport, error) {
 				}
 				// Defecto B: los canales del índice conservan su objeto completo
 				// y se entregan a la validación L0–L5 sin degradarse.
-				state.emitIndexChannels(res.Channels, p.ID(), q.ID, res.SourceEvidence,
+				processed := state.emitIndexChannels(res.Channels, p.ID(), q.ID, res.SourceEvidence,
 					res.indexSourceURL, res.indexSourceKind)
+				// Una página es cacheada cuando el proveedor reutilizó una
+				// extracción existente, o cuando solo devolvió canales de un índice
+				// ya incorporado al informe. Así las consultas semilla repetidas
+				// dejan de inflar el trabajo efectivo.
+				pageCached := res.cachedExtraction ||
+					(len(res.Channels) > 0 && len(res.Candidates) == 0 && !processed)
+				if !pageCached {
+					allCached = false
+				}
 				tokenHash := ""
 				if res.Next != nil {
 					sum := sha256.Sum256([]byte(cursorKey(p.ID(), q.ID, *res.Next)))
@@ -775,6 +819,8 @@ func Run(ctx context.Context, opt RunOptions) (RunReport, error) {
 			if qr.StopReason == "" {
 				qr.StopReason, progress.StopReason = "max_pages", "max_pages"
 			}
+			qr.Cached = queryPages > 0 && allCached && qr.Error == ""
+			progress.Cached = qr.Cached
 			state.pagination[pkey] = progress
 			rep.Queries = append(rep.Queries, qr)
 			if qr.StopReason == "quota_exhausted" {
@@ -851,10 +897,7 @@ func finishProviderFor(p Provider, pr ProviderReport, failed bool) ProviderRepor
 func finalizeReport(state *runState, rep RunReport) RunReport {
 	state.flushTruncationSummaries()
 	rep.Totals = totalsOf(rep)
-	// Los canales extraídos directamente de un índice M3U no pasan por
-	// rep.Documents: se contabilizan aquí para que ChannelsExtracted vs Channels
-	// siga exponiendo el trabajo acotado sin desaparecer del informe.
-	rep.Totals.ChannelsExtracted += state.indexExtracted
+	rep.Providers = fillProviderMetrics(rep)
 	rep.Metrics = metricsOf(state, rep)
 	rep.BudgetPhases = budgetPhasesOf(state, rep)
 	rep.Reasons = reasonsOf(state, rep)
@@ -887,10 +930,7 @@ func finishRun(state *runState, rep RunReport, cause error) (RunReport, error) {
 }
 
 func totalsOf(rep RunReport) TotalsReport {
-	extracted := 0
-	for _, d := range rep.Documents {
-		extracted += d.Channels
-	}
+	raw, unique, duplicates, limited, _ := channelMetrics(rep.Channels)
 	repositories := 0
 	for _, c := range rep.Candidates {
 		if c.Tree > 0 {
@@ -898,24 +938,92 @@ func totalsOf(rep RunReport) TotalsReport {
 		}
 	}
 	return TotalsReport{
-		Providers:         len(rep.Providers),
-		Queries:           len(rep.Queries),
-		Candidates:        len(rep.Candidates),
-		Documents:         len(rep.Documents),
-		Sources:           len(rep.Sources),
-		Channels:          countChannels(rep.Sources),
-		Repositories:      repositories,
-		ChannelsExtracted: extracted,
-		Rejected:          rep.Rejected,
-		Truncated:         rep.Truncated,
-		DepthExceeded:     rep.DepthExceeded,
-		BudgetExhausted:   rep.BudgetExhausted,
+		Providers:               len(rep.Providers),
+		Queries:                 len(rep.Queries),
+		Candidates:              len(rep.Candidates),
+		Documents:               len(rep.Documents),
+		Sources:                 len(rep.Sources),
+		Channels:                countChannels(rep.Sources),
+		Repositories:            repositories,
+		ChannelsExtracted:       raw,
+		ChannelsExtractedUnique: unique,
+		ChannelsDuplicate:       duplicates,
+		ChannelsLimited:         limited,
+		Rejected:                rep.Rejected,
+		Truncated:               rep.Truncated,
+		DepthExceeded:           rep.DepthExceeded,
+		BudgetExhausted:         rep.BudgetExhausted,
 	}
 }
 
-// metricsOf calcula las ocho magnitudes explícitas a partir de contadores ya
+// channelMetrics deriva del registro de canales las magnitudes en bruto,
+// únicas, duplicadas, limitadas y emitidas. Un registro por canal extraído
+// (incluidos limitados y duplicados) hace que cada entrada se cuente una vez.
+func channelMetrics(channels []ChannelReport) (raw, unique, duplicates, limited, emitted int) {
+	raw = len(channels)
+	unique = uniqueChannelCount(channels)
+	if unique > raw {
+		unique = raw
+	}
+	duplicates = raw - unique
+	for _, c := range channels {
+		switch c.State {
+		case ChannelStateLimited:
+			limited++
+		case ChannelStateEmitted:
+			emitted++
+		}
+	}
+	return raw, unique, duplicates, limited, emitted
+}
+
+// fillProviderMetrics atribuye a cada proveedor sus canales extraídos y sus
+// consultas efectivas o cacheadas. Los campos son aditivos y salen del mismo
+// registro que sostiene totales y métricas.
+func fillProviderMetrics(rep RunReport) []ProviderReport {
+	channels := map[ProviderID]int{}
+	unique := map[ProviderID]map[string]struct{}{}
+	for _, c := range rep.Channels {
+		if c.Provider == "" {
+			continue
+		}
+		channels[c.Provider]++
+		key := c.Fingerprint
+		if key == "" {
+			key = c.ChannelID
+		}
+		if key == "" {
+			continue
+		}
+		if unique[c.Provider] == nil {
+			unique[c.Provider] = map[string]struct{}{}
+		}
+		unique[c.Provider][key] = struct{}{}
+	}
+	effective := map[ProviderID]int{}
+	cached := map[ProviderID]int{}
+	for _, q := range rep.Queries {
+		if q.Cached {
+			cached[q.Provider]++
+		} else {
+			effective[q.Provider]++
+		}
+	}
+	out := make([]ProviderReport, len(rep.Providers))
+	copy(out, rep.Providers)
+	for i := range out {
+		p := &out[i]
+		p.Channels = channels[p.ID]
+		p.UniqueChannels = len(unique[p.ID])
+		p.EffectiveQueries = effective[p.ID]
+		p.CachedQueries = cached[p.ID]
+	}
+	return out
+}
+
+// metricsOf calcula las magnitudes explícitas a partir de contadores ya
 // observados en el run. No confunde consultas con descargas físicas ni canales
-// extraídos con canales únicos.
+// extraídos con canales únicos, y separa duplicados, limitados y emitidos.
 func metricsOf(state *runState, rep RunReport) MetricsReport {
 	downloads := 0
 	providerDocs := 0
@@ -926,13 +1034,28 @@ func metricsOf(state *runState, rep RunReport) MetricsReport {
 	if state != nil {
 		downloads += state.crawlDownloads
 	}
+	effective, cached := 0, 0
+	for _, q := range rep.Queries {
+		if q.Cached {
+			cached++
+		} else {
+			effective++
+		}
+	}
+	_, unique, duplicates, limited, emitted := channelMetrics(rep.Channels)
 	return MetricsReport{
-		QueriesExecuted:   len(rep.Queries),
-		PhysicalDownloads: downloads,
-		DocumentsHandled:  len(rep.Documents) + providerDocs,
-		UniqueSources:     len(rep.Sources),
-		ExtractedChannels: rep.Totals.ChannelsExtracted,
-		UniqueChannels:    uniqueChannelCount(rep.Channels),
+		QueriesExecuted:         len(rep.Queries),
+		QueriesEffective:        effective,
+		QueriesCached:           cached,
+		PhysicalDownloads:       downloads,
+		DocumentsHandled:        len(rep.Documents) + providerDocs,
+		UniqueSources:           len(rep.Sources),
+		ExtractedChannels:       len(rep.Channels),
+		ExtractedUniqueChannels: unique,
+		DuplicateChannels:       duplicates,
+		LimitedChannels:         limited,
+		EmittedChannels:         emitted,
+		UniqueChannels:          unique,
 	}
 }
 
@@ -1110,6 +1233,7 @@ func planDryRun(rep *RunReport, providers []Provider, seeds []string) {
 				q.ID = QueryIDFor(p.ID(), q)
 				rep.Queries = append(rep.Queries, QueryReport{Provider: p.ID(), QueryID: q.ID, Text: text})
 				pr.Queries++
+				pr.EffectiveQueries++
 			}
 		}
 		rep.Providers = append(rep.Providers, finishProviderFor(p, pr, false))
@@ -1184,9 +1308,10 @@ type runState struct {
 	perProv         map[ProviderID]int
 	candProv        map[ProviderID]int
 	emittedChFP     map[string]string
-	indexSourceIdx  map[string]int    // URL redactada del índice → índice en rep.Sources
-	indexSourceNode map[string]string // URL redactada del índice → nodo SubjectSource
-	indexExtracted  int               // objetos de canal extraídos de índices M3U
+	indexSourceIdx  map[string]int      // URL redactada del índice → índice en rep.Sources
+	indexSourceNode map[string]string   // URL redactada del índice → nodo SubjectSource
+	indexSeen       map[string]struct{} // huellas de índices ya incorporados
+	indexExtracted  int                 // objetos de canal extraídos de índices M3U
 	nodeByFP        map[string]string
 	rootNode        string
 	seq             int
@@ -1918,11 +2043,10 @@ func (s *runState) consumeDocument(item queueItem, res CrawlResult) error {
 // aceptados. Conserva metadatos, directivas y la arista index_m3u → channel, y
 // evita duplicados por huella sin perder el motivo del primer hallazgo (Defecto B).
 func (s *runState) emitIndexChannels(chans []contract.Channel, provider ProviderID, query QueryID,
-	evidence []SourceEvidence, indexURL, sourceKind string) {
+	evidence []SourceEvidence, indexURL, sourceKind string) bool {
 	if len(chans) == 0 {
-		return
+		return false
 	}
-	s.indexExtracted += len(chans)
 	indexFP := ""
 	redactedIndex := ""
 	if len(evidence) > 0 {
@@ -1936,8 +2060,16 @@ func (s *runState) emitIndexChannels(chans []contract.Channel, provider Provider
 		redactedIndex = contract.Redact(indexURL)
 	}
 	if redactedIndex == "" || indexFP == "" {
-		return
+		return false
 	}
+	// Una misma extracción de índice puede llegar por varias consultas semilla
+	// (o por la caché del proveedor). Se incorpora una sola vez al informe:
+	// repetirla duplicaría canales, eventos y el conteo de extraídos.
+	if _, seen := s.indexSeen[indexFP]; seen {
+		return false
+	}
+	s.indexSeen[indexFP] = struct{}{}
+	s.indexExtracted += len(chans)
 	extractionID := "ext-" + indexFP
 	queryNode := s.nodeByFP["query:"+string(query)]
 	extractionNode := s.provNode(extractionID, SubjectExtraction, indexFP, queryNode,
@@ -2046,7 +2178,7 @@ func (s *runState) emitIndexChannels(chans []contract.Channel, provider Provider
 		}
 	}
 	if len(accepted) == 0 {
-		return
+		return true
 	}
 	src := DiscoveredSource{
 		SourceID: indexFP, RawURL: indexURL, Label: redactedIndex,
@@ -2055,6 +2187,7 @@ func (s *runState) emitIndexChannels(chans []contract.Channel, provider Provider
 	if s.opt.OnSource != nil {
 		s.opt.OnSource(src, accepted)
 	}
+	return true
 }
 
 // emitSource asigna la identidad de fuente descubierta a cada canal y lo entrega al

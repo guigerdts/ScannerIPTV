@@ -322,3 +322,98 @@ func TestOutputContractFixtureRoundTrip(t *testing.T) {
 		t.Fatalf("Verify entradas = %d, se esperaban 2 exportables", n)
 	}
 }
+
+// F-01: la síntesis y el escritor no permiten inyección de líneas, directivas ni
+// URLs a través de nombres o atributos; conservan comillas, barras y Unicode.
+func TestWriterSanitizesMetadataInjection(t *testing.T) {
+	chs := []contract.Channel{
+		{
+			Seq:       1,
+			Name:      "Canal\r\n#EXTINF:-1,Inyectado\r\nhttp://evil.example/x",
+			RawEXTINF: "#EXTINF:-1,Ignorado\n#EXTINF:-1,Otro\nhttp://evil.example/y",
+			Attrs: []contract.Attribute{
+				{Key: "tvg-id", Value: "id\" onclick=\"x\n#EXTINF:-1,AttrInyectado"},
+				{Key: "tvg-name", Value: "A\\B \"C\" — Ñandú"},
+			},
+			URL: "http://good.example/live.ts?token=abc",
+		},
+		{
+			Seq:   2,
+			Name:  "Segundo,\n#EXTINF:-1,Tercero",
+			Attrs: []contract.Attribute{{Key: "group-title", Value: "Grupo\r\nhttp://evil.example/z"}},
+			URL:   "http://good.example/second.ts",
+		},
+	}
+	var out bytes.Buffer
+	if err := (Writer{}).Write(context.Background(), &out, chs); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	got := out.String()
+	for _, line := range strings.Split(got, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "http://evil.example") {
+			t.Fatalf("URL inyectada presente como línea en artefacto:\n%s", got)
+		}
+	}
+	if n, err := Verify(strings.NewReader(got), true); err != nil || n != 2 {
+		t.Fatalf("Verify estricto: n=%d err=%v\n%s", n, err, got)
+	}
+	pl := parse(t, got, "")
+	if len(pl.Channels) != 2 {
+		t.Fatalf("entradas=%d, quiero 2:\n%s", len(pl.Channels), got)
+	}
+	if pl.Channels[0].URL != chs[0].URL || pl.Channels[1].URL != chs[1].URL {
+		t.Fatalf("URL legítima alterada: %q / %q", pl.Channels[0].URL, pl.Channels[1].URL)
+	}
+	if strings.ContainsAny(pl.Channels[0].Name, "\r\n") || strings.ContainsAny(pl.Channels[1].Name, "\r\n") {
+		t.Fatalf("nombre con salto de línea: %q / %q", pl.Channels[0].Name, pl.Channels[1].Name)
+	}
+	if v, _ := pl.Channels[0].Attr("tvg-name"); v != "A\\B \"C\" — Ñandú" {
+		t.Fatalf("atributo legítimo no se conservó: %q", v)
+	}
+	if v, _ := pl.Channels[0].Attr("tvg-id"); strings.ContainsAny(v, "\r\n") {
+		t.Fatalf("atributo con salto de línea: %q", v)
+	}
+}
+
+func TestWriterRejectsInvalidAttributeKeyAndUnsafeURL(t *testing.T) {
+	badKey := contract.Channel{Seq: 1, Name: "A", URL: "http://good/x", Attrs: []contract.Attribute{{Key: "bad key=", Value: "v"}}}
+	if err := (Writer{}).Write(context.Background(), &bytes.Buffer{}, []contract.Channel{badKey}); err == nil {
+		t.Fatal("clave de atributo inválida debe rechazarse")
+	}
+	badURL := contract.Channel{Seq: 1, Name: "A", URL: "http://good/x\nhttp://evil/y"}
+	if err := (Writer{}).Write(context.Background(), &bytes.Buffer{}, []contract.Channel{badURL}); err == nil {
+		t.Fatal("URL con salto de línea debe rechazarse")
+	}
+	badComment := contract.Channel{Seq: 1, Name: "A", URL: "http://good/x", Directives: []contract.Directive{
+		{Tag: "sin-almohadilla", Value: "x", Class: contract.DirectiveComment},
+	}}
+	if err := (Writer{}).Write(context.Background(), &bytes.Buffer{}, []contract.Channel{badComment}); err == nil {
+		t.Fatal("directiva sin # debe rechazarse")
+	}
+}
+
+func TestWriterSanitizesDirectiveLines(t *testing.T) {
+	ch := contract.Channel{Seq: 1, Name: "A", URL: "http://good/x", Directives: []contract.Directive{
+		{Tag: "#EXTGRP", Value: "Grupo\n#EXTINF:-1,Evil\nhttp://evil/x", Class: contract.DirectiveMetadata},
+		{Tag: "# comentario libre", Value: "", Class: contract.DirectiveComment},
+	}}
+	var out bytes.Buffer
+	if err := (Writer{}).Write(context.Background(), &out, []contract.Channel{ch}); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	got := out.String()
+	if strings.Contains(got, "evil/x") && strings.Contains(got, "\nhttp://evil/x") {
+		t.Fatalf("directiva inyectó URL:\n%s", got)
+	}
+	pl := parse(t, got, "")
+	if len(pl.Channels) != 1 || pl.Channels[0].URL != "http://good/x" {
+		t.Fatalf("entradas inesperadas:\n%s", got)
+	}
+}
+
+func TestVerifyStrictRejectsControlCharacters(t *testing.T) {
+	bad := "#EXTM3U\n#EXTINF:-1,A\x00B\nhttp://h/1\n"
+	if _, err := Verify(strings.NewReader(bad), true); err == nil {
+		t.Fatal("control embebido debe rechazarse en estricto")
+	}
+}

@@ -78,17 +78,27 @@ func TestIndexChannelsSourceTotalsAndProvenance(t *testing.T) {
 	if rep.Totals.Sources != 1 || rep.Totals.Channels != 2 || countChannels(rep.Sources) != 2 {
 		t.Fatalf("totals=%#v, quiero sources=1 channels=2", rep.Totals)
 	}
-	// Dos consultas sobre el mismo índice: 4 objetos por consulta = 8 extraídos,
-	// pero una sola fuente y dos canales entregados exactamente una vez.
-	if rep.Totals.ChannelsExtracted != 8 || calls != 1 {
-		t.Fatalf("extraídos=%d llamadas OnSource=%d, quiero 8/1", rep.Totals.ChannelsExtracted, calls)
+	// Dos consultas sobre el mismo índice cacheado: la extracción se incorpora
+	// una sola vez. El índice tiene 4 entradas con 3 huellas únicas (uno se
+	// repite), 2 canales emitidos, 1 limitado y 1 duplicado descartado.
+	if rep.Totals.ChannelsExtracted != 4 || rep.Totals.ChannelsExtractedUnique != 3 ||
+		rep.Totals.ChannelsDuplicate != 1 || rep.Totals.ChannelsLimited != 1 ||
+		rep.Totals.Channels != 2 || calls != 1 {
+		t.Fatalf("totales=%#v llamadas OnSource=%d, quiero extraídos=4 únicos=3 duplicados=1 limitados=1 canales=2 y 1 llamada",
+			rep.Totals, calls)
+	}
+	if rep.Metrics.QueriesEffective != 1 || rep.Metrics.QueriesCached != 1 {
+		t.Fatalf("consultas efectivas/cacheadas=%d/%d, quiero 1/1",
+			rep.Metrics.QueriesEffective, rep.Metrics.QueriesCached)
 	}
 	states := map[string]int{}
 	for _, c := range rep.Channels {
 		states[c.State]++
 	}
-	if states[ChannelStateEmitted] != 2 || states[ChannelStateLimited] != 1 || states[ChannelStateDiscarded] != 5 {
-		t.Fatalf("estados=%#v, quiero emitted=2 limited=1 discarded=5", states)
+	if len(rep.Channels) != 4 || states[ChannelStateEmitted] != 2 ||
+		states[ChannelStateLimited] != 1 || states[ChannelStateDiscarded] != 1 {
+		t.Fatalf("objetos=%d estados=%#v, quiero 4 con emitted=2 limited=1 discarded=1",
+			len(rep.Channels), states)
 	}
 	// El grafo de procedencia contiene el nodo SubjectSource del índice y
 	// conecta índice → canal con la arista m3u.entry, sin URL completa (D6).
@@ -181,7 +191,9 @@ func TestIndexSourceTotalsSurviveResume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if first.Totals.Sources != 1 || first.Totals.Channels != 2 || first.Totals.ChannelsExtracted != 4 {
+	if first.Totals.Sources != 1 || first.Totals.Channels != 2 ||
+		first.Totals.ChannelsExtracted != 4 || first.Totals.ChannelsExtractedUnique != 4 ||
+		first.Totals.ChannelsLimited != 2 {
 		t.Fatalf("primera corrida totals=%#v", first.Totals)
 	}
 	opts.Resume = true
@@ -192,8 +204,10 @@ func TestIndexSourceTotalsSurviveResume(t *testing.T) {
 	if len(second.Sources) != 1 || second.Sources[0].Channels != 2 {
 		t.Fatalf("fuentes tras resume=%#v, quiero 1 fuente con 2 canales", second.Sources)
 	}
-	if second.Totals.Sources != 1 || second.Totals.Channels != 2 || second.Totals.ChannelsExtracted != 4 {
-		t.Fatalf("totales tras resume=%#v, quiero 1/2/4", second.Totals)
+	if second.Totals.Sources != 1 || second.Totals.Channels != 2 ||
+		second.Totals.ChannelsExtracted != 4 || second.Totals.ChannelsExtractedUnique != 4 ||
+		second.Totals.ChannelsLimited != 2 {
+		t.Fatalf("totales tras resume=%#v, quiero sources=1 channels=2 extraídos=4 únicos=4 limitados=2", second.Totals)
 	}
 	if len(second.Channels) != 4 || countEmitted(second.Channels) != 2 {
 		t.Fatalf("objetos de canal tras resume=%d emitted=%d, quiero 4/2",

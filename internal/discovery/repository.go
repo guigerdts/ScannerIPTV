@@ -205,7 +205,7 @@ func (g *GitHub) ListRepository(ctx context.Context, ref RepositoryRef, limits T
 	resp, err := g.doGet(ctx, contract.FetchRequest{
 		URL:      endpoint,
 		Headers:  contract.HTTPHeaders{UserAgent: g.userAgent},
-		MaxBytes: limits.MaxBytes,
+		MaxBytes: limits.MaxBytes + 1,
 	})
 	if err != nil {
 		g.degrade()
@@ -294,7 +294,7 @@ func (g *GitLab) ListRepository(ctx context.Context, ref RepositoryRef, limits T
 		resp, err := g.doGet(ctx, contract.FetchRequest{
 			URL:      endpoint,
 			Headers:  contract.HTTPHeaders{UserAgent: g.userAgent},
-			MaxBytes: limits.MaxBytes,
+			MaxBytes: limits.MaxBytes + 1,
 		})
 		if err != nil {
 			g.degrade()

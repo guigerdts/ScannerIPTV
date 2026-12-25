@@ -215,3 +215,97 @@ func TestPublishAtomicAndRedactedManifest(t *testing.T) {
 		t.Fatalf("manifest filters leaked token: %s", manifest.Filters)
 	}
 }
+
+// F-01: el planificador usa la misma política de saneamiento y publica una sola
+// entrada con la URL legítima aunque el nombre y los atributos intenten inyectar.
+func TestPublishSanitizesUnsafeMetadata(t *testing.T) {
+	cat, cfg := testCatalog(t)
+	rawURL := "http://example.test/live.ts?token=ok"
+	ch := contract.Channel{
+		URL: rawURL, RawURL: rawURL,
+		Name: "Canal\r\n#EXTINF:-1,Inyectado\r\nhttp://evil.example/x",
+		Attrs: []contract.Attribute{
+			{Key: "tvg-id", Value: "id\" onclick=\"x"},
+			{Key: "tvg-name", Value: "A\\B \"C\" — Ñandú"},
+		},
+	}
+	if _, err := cat.ProjectChannel(context.Background(), catalog.ChannelProjection{
+		Channel: ch, State: contract.StateFunctional, MaxLevel: contract.LevelAdvance,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	plan, _, err := Publish(context.Background(), cfg, cat, Options{}, cfg.Export.Output)
+	if err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	if plan.Included != 1 {
+		t.Fatalf("incluidos=%d", plan.Included)
+	}
+	out, err := os.ReadFile(cfg.Export.Output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(out)
+	entries := 0
+	for _, line := range strings.Split(text, "\n") {
+		if strings.HasPrefix(line, "#EXTINF") {
+			entries++
+		}
+		if strings.HasPrefix(line, "http://evil.example") {
+			t.Fatalf("URL inyectada como línea: %s", text)
+		}
+	}
+	if entries != 1 || !strings.Contains(text, rawURL) {
+		t.Fatalf("artefacto inesperado (entries=%d): %s", entries, text)
+	}
+	if !strings.Contains(text, `tvg-name="A\\B \"C\" — Ñandú"`) {
+		t.Fatalf("metadato legítimo no conservado: %s", text)
+	}
+}
+
+// F-08: si el manifiesto falla tras el rename atómico, la publicación ya ocurrió
+// y se informa confirmada con diagnóstico (ManifestError), nunca como fallo.
+func TestPublishManifestFailureConfirmsPublishedFile(t *testing.T) {
+	cat, cfg := testCatalog(t)
+	rawURL := "http://example.test/live.ts?token=ok"
+	project(t, cat, rawURL, "A", "g1", "chA", contract.StateFunctional)
+	if err := cat.Close(); err != nil {
+		t.Fatal(err)
+	}
+	ro, err := catalog.OpenReadOnly(cfg)
+	if err != nil {
+		t.Fatalf("OpenReadOnly: %v", err)
+	}
+	t.Cleanup(func() { _ = ro.Close() })
+
+	plan, id, err := Publish(context.Background(), cfg, ro, Options{}, cfg.Export.Output)
+	if err != nil {
+		t.Fatalf("el rename ya confirmó la publicación; no debe devolver error: %v", err)
+	}
+	if id != "" {
+		t.Fatalf("sin manifiesto el id debe quedar vacío: %q", id)
+	}
+	if plan.ManifestError == "" {
+		t.Fatal("el fallo del manifiesto debe quedar en plan.ManifestError")
+	}
+	data, rerr := os.ReadFile(cfg.Export.Output)
+	if rerr != nil {
+		t.Fatalf("el M3U publicado debe existir: %v", rerr)
+	}
+	if !strings.Contains(string(data), rawURL) || strings.Count(string(data), "#EXTINF") != 1 {
+		t.Fatalf("artefacto inesperado:\n%s", data)
+	}
+}
+
+// F-08: el rename atómico es el punto de commit; no debe quedar una
+// comprobación posterior con os.Stat que convierta una publicación confirmada
+// en error si esa comprobación falla.
+func TestPublishDoesNotStatAfterRename(t *testing.T) {
+	src, err := os.ReadFile("exportplan.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(src), "os.Stat(") {
+		t.Fatal("exportplan.go no debe comprobar el archivo con os.Stat después del rename")
+	}
+}

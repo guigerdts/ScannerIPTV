@@ -58,7 +58,7 @@ func NewGitHub(opt GitHubOptions) *GitHub {
 		opt.RawBaseURL = defaultGitHubRawBase
 	}
 	if opt.UserAgent == "" {
-		opt.UserAgent = transport.DefaultUserAgent
+		opt.UserAgent = UserAgent("")
 	}
 	if opt.MaxBytes <= 0 {
 		opt.MaxBytes = 1 << 20
@@ -171,7 +171,7 @@ func (g *GitHub) SearchRepositories(ctx context.Context, q Query, page Page) (Re
 	req := contract.FetchRequest{
 		URL:      u,
 		Headers:  contract.HTTPHeaders{UserAgent: ua},
-		MaxBytes: limit,
+		MaxBytes: limit + 1,
 	}
 	resp, err := g.doGet(ctx, req)
 	if err != nil {

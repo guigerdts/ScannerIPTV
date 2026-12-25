@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -58,8 +60,8 @@ func TestFetchCatalogBuildsChannels(t *testing.T) {
 	}
 
 	wantCalls := []string{
-		"http://portal.example:8080/player_api.php?username=user&password=pass&action=get_live_categories",
-		"http://portal.example:8080/player_api.php?username=user&password=pass&action=get_live_streams",
+		"http://portal.example:8080/player_api.php?action=get_live_categories&password=pass&username=user",
+		"http://portal.example:8080/player_api.php?action=get_live_streams&password=pass&username=user",
 	}
 	if len(f.calls) != len(wantCalls) {
 		t.Fatalf("peticiones = %d, se esperaban %d: %v", len(f.calls), len(wantCalls), f.calls)
@@ -250,5 +252,102 @@ func TestStreamURL(t *testing.T) {
 	}
 	if got, want := StreamURL(c, 7, "m3u8"), "http://h:8080/live/u@x/p:w&q/7.m3u8"; got != want {
 		t.Errorf("StreamURL con extensión = %q, se esperaba %q", got, want)
+	}
+}
+
+// F-01: nombres y metadatos Xtream con CR/LF, comillas o intentos de línea se
+// serializan en un único #EXTINF seguro y la URL del canal no se altera.
+func TestFetchCatalogSanitizesExtinfInjection(t *testing.T) {
+	const streams = `[{"stream_id":1,"name":"Canal\r\n#EXTINF:-1,Inyectado\r\nhttp://evil.example/x","stream_icon":"http://logo/\"x\"\n#EXTINF:-1,E","epg_channel_id":"id\"y","category_id":1}]`
+	const cats = `[{"category_id":1,"category_name":"Grupo\nhttp://evil.example/g"}]`
+	f := &fakeFetcher{bodies: map[string]string{
+		"get_live_categories": cats,
+		"get_live_streams":    streams,
+	}}
+	got, err := FetchCatalog(context.Background(), f, Credentials{
+		Scheme: "http", Host: "portal.example", User: "user", Password: "pass",
+	}, 1<<20)
+	if err != nil {
+		t.Fatalf("FetchCatalog: %v", err)
+	}
+	if len(got.Channels) != 1 {
+		t.Fatalf("canales=%d, quiero 1", len(got.Channels))
+	}
+	ch := got.Channels[0]
+	if strings.ContainsAny(ch.RawEXTINF, "\r\n") {
+		t.Fatalf("RawEXTINF con salto de línea: %q", ch.RawEXTINF)
+	}
+	if strings.Contains(ch.RawEXTINF, `"x"`) || !strings.Contains(ch.RawEXTINF, `\"`) {
+		t.Fatalf("comillas sin escapar en RawEXTINF: %q", ch.RawEXTINF)
+	}
+	if ch.URL != "http://portal.example/live/user/pass/1.ts" {
+		t.Fatalf("URL legítima alterada: %q", ch.URL)
+	}
+}
+
+// httpFetcher realiza la petición HTTP real contra un servidor local; no
+// interpreta ni reescribe la URL, para verificar la codificación de la query.
+type httpFetcher struct{}
+
+func (httpFetcher) Get(ctx context.Context, req contract.FetchRequest) (*contract.FetchResponse, error) {
+	hreq, err := http.NewRequestWithContext(ctx, http.MethodGet, req.URL, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := http.DefaultClient.Do(hreq)
+	if err != nil {
+		return nil, err
+	}
+	return &contract.FetchResponse{Status: resp.StatusCode, Header: resp.Header, Body: resp.Body, FinalURL: req.URL}, nil
+}
+
+// F-05: credenciales con caracteres reservados viajan codificadas con net/url y
+// llegan decodificadas exactamente al servidor; ningún error revela la contraseña.
+func TestFetchCatalogEscapesCredentials(t *testing.T) {
+	const (
+		user = "a+b&c#d"
+		pass = "p% q ü#x"
+	)
+	var queries []url.Values
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		queries = append(queries, q)
+		if q.Get("username") != user || q.Get("password") != pass {
+			http.Error(w, "credenciales decodificadas incorrectas", http.StatusForbidden)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `[]`)
+	}))
+	defer srv.Close()
+	host := strings.TrimPrefix(srv.URL, "http://")
+
+	got, err := FetchCatalog(context.Background(), httpFetcher{}, Credentials{
+		Scheme: "http", Host: host, User: user, Password: pass,
+	}, 1<<20)
+	if err != nil {
+		t.Fatalf("FetchCatalog: %v", err)
+	}
+	if len(got.Channels) != 0 || len(queries) != 2 {
+		t.Fatalf("canales=%d consultas=%d", len(got.Channels), len(queries))
+	}
+	if queries[0].Get("action") != "get_live_categories" || queries[1].Get("action") != "get_live_streams" {
+		t.Fatalf("acciones = %q / %q", queries[0].Get("action"), queries[1].Get("action"))
+	}
+
+	// Error del servidor: el diagnóstico no debe contener la contraseña en claro.
+	srvErr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "boom", http.StatusInternalServerError)
+	}))
+	defer srvErr.Close()
+	hostErr := strings.TrimPrefix(srvErr.URL, "http://")
+	_, err = FetchCatalog(context.Background(), httpFetcher{}, Credentials{
+		Scheme: "http", Host: hostErr, User: user, Password: pass,
+	}, 1<<20)
+	if err == nil {
+		t.Fatal("se esperaba error HTTP")
+	}
+	if strings.Contains(err.Error(), pass) {
+		t.Fatalf("el error filtró la contraseña: %v", err)
 	}
 }

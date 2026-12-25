@@ -125,7 +125,7 @@ func (h *HackerNews) Search(ctx context.Context, q Query, page Page) (ResultPage
 		return h.fetcher.Get(ctx, req)
 	}
 	resp, err := doProviderGet(ctx, &h.retry, get,
-		contract.FetchRequest{URL: endpoint, Headers: contract.HTTPHeaders{UserAgent: ua}, MaxBytes: limit},
+		contract.FetchRequest{URL: endpoint, Headers: contract.HTTPHeaders{UserAgent: ua}, MaxBytes: limit + 1},
 		hnStatusError)
 	if err != nil {
 		h.degrade()

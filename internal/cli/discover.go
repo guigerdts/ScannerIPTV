@@ -353,6 +353,10 @@ func runDiscoverWith(args []string, stdin io.Reader, stderr io.Writer, deps disc
 	if pcode := publish(report); pcode != ExitOK {
 		return pcode
 	}
+	if vrep.Duplicates > 0 {
+		fmt.Fprintf(stderr, "duplicados exactos reutilizaron veredicto: %d (entradas %d, únicas %d)\n",
+			vrep.Duplicates, vrep.Entries, vrep.UniqueEntries)
+	}
 	fmt.Fprintf(stderr, "validación: %d canales, %d exportables\n", vrep.Entries, vrep.Exportable)
 	return app.ExitForRun(ctx, code, vrep)
 }

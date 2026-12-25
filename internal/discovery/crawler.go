@@ -243,7 +243,7 @@ func (c *Crawler) Fetch(ctx context.Context, cand Candidate, progress ...func())
 	req := contract.FetchRequest{
 		URL:      cand.URL,
 		Headers:  contract.HTTPHeaders{UserAgent: c.opt.UserAgent},
-		MaxBytes: c.opt.MaxWireBytes,
+		MaxBytes: c.opt.MaxWireBytes + 1,
 	}
 	var resp *contract.FetchResponse
 	for attempt := 1; ; attempt++ {

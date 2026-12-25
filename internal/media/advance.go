@@ -62,7 +62,11 @@ func (a *AdvanceReader) Measure(ctx context.Context, ch contract.Channel, b cont
 	}
 	defer resp.Body.Close()
 
-	head := make([]byte, 4096)
+	headSize := int64(4096)
+	if maxBytes < headSize {
+		headSize = maxBytes
+	}
+	head := make([]byte, headSize)
 	n, rerr := io.ReadFull(resp.Body, head)
 	if rerr != nil && rerr != io.ErrUnexpectedEOF && rerr != io.EOF {
 		return contract.Advance{}, nil, apperr.FromNet("measure", rerr)

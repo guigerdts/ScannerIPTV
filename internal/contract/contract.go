@@ -442,13 +442,22 @@ type FormatAdapter interface {
 }
 
 // FetchRequest es una petición HTTP acotada.
+//
+// MaxBytes, si es > 0, lo aplica el transporte sobre el cuerpo ya descomprimido:
+// entregar hasta MaxBytes bytes es válido y un cuerpo de ese tamaño exacto
+// termina en EOF normal; intentar leer un byte más devuelve *contract.Error con
+// Class limit y Code "limit.bytes". Un llamador que necesite distinguir "cuerpo
+// completo" de "cuerpo excedido" debe pedir MaxBytes = limite+1 y comprobar si
+// leyó limite+1 bytes, o bien propagar el error limit.bytes. Con MaxBytes <= 0
+// el transporte no impone tope y el llamador conserva sus propios límites.
 type FetchRequest struct {
 	URL      string
 	Headers  HTTPHeaders
 	MaxBytes int64
 }
 
-// FetchResponse es una respuesta HTTP con cuerpo limitado por MaxBytes.
+// FetchResponse es una respuesta HTTP cuyo cuerpo respeta MaxBytes cuando el
+// FetchRequest lo declaró (ver FetchRequest).
 type FetchResponse struct {
 	Status   int
 	Header   http.Header

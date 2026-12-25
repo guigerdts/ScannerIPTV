@@ -28,6 +28,9 @@ type RunCounters struct {
 	LimitOverflow  map[string]int `json:"limit_overflow,omitempty"`
 	Sources        []SourceReport `json:"sources,omitempty"`
 	IndexExtracted int            `json:"index_extracted,omitempty"`
+	// IndexSeen guarda las huellas de índices cuya extracción ya se
+	// incorporó al informe, para no contarla dos veces al reanudar.
+	IndexSeen []string `json:"index_seen,omitempty"`
 }
 
 const runCountersVersion = 1
@@ -78,6 +81,10 @@ func (s *runState) saveRunCounters() error {
 	}
 	c.Sources = append(c.Sources, s.rep.Sources...)
 	c.IndexExtracted = s.indexExtracted
+	for fp := range s.indexSeen {
+		c.IndexSeen = append(c.IndexSeen, fp)
+	}
+	sort.Strings(c.IndexSeen)
 	data, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
 		return err
@@ -120,6 +127,9 @@ func (s *runState) restoreCounters(c *RunCounters) {
 	}
 	s.rep.Sources = append(s.rep.Sources, c.Sources...)
 	s.indexExtracted = c.IndexExtracted
+	for _, fp := range c.IndexSeen {
+		s.indexSeen[fp] = struct{}{}
+	}
 }
 
 // archivePriorReport conserva el informe anterior antes de que la reanudación

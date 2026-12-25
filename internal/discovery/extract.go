@@ -166,6 +166,25 @@ func Extract(in ExtractionInput) (res ExtractionResult) {
 		res.Channels = pl.Channels
 		if len(pl.Channels) > 0 {
 			res.State = ExtractExtracted
+		} else if res.Code != "size_exceeded" {
+			// Diferenciar cabecera M3U sin ninguna línea de contenido (header_only),
+			// lista declarada sin entradas (empty_list) y entrada incompleta
+			// (#EXTINF sin URL o URL huérfana). Un documento truncado conserva
+			// size_exceeded como diagnóstico primero.
+			switch {
+			case pl.Stats.Skipped > 0:
+				res.State = ExtractParseError
+				res.setCode("incomplete_entry")
+				res.setDiagnostic("m3u.parse", "incomplete_entry", body, 0)
+			case m3uHeaderOnly(body):
+				res.State = ExtractEmpty
+				res.setCode("header_only")
+				res.setDiagnostic("m3u.parse", "header_only", body, 0)
+			default:
+				res.State = ExtractEmpty
+				res.setCode("empty_list")
+				res.setDiagnostic("m3u.parse", "empty_list", body, 0)
+			}
 		}
 	case contract.KindHLSMaster:
 		// Un manifiesto no es una lista de canales: C=empty salvo que un contrato
@@ -297,7 +316,7 @@ func classForCode(code string) contract.ErrorClass {
 		return contract.ClassLimit
 	case "content_type_not_allowed", "unsupported_format", "scheme_not_allowed":
 		return contract.ClassUnsupported
-	case "parse_error", "not_a_list", "doc.depth_exceeded":
+	case "parse_error", "not_a_list", "doc.depth_exceeded", "incomplete_entry", "header_only", "empty_list":
 		return contract.ClassFormat
 	case "":
 		return ""
@@ -717,4 +736,21 @@ func isURLStop(b byte) bool {
 		return true
 	}
 	return false
+}
+
+// m3uHeaderOnly informa si el documento M3U contiene solo la cabecera #EXTM3U y
+// líneas vacías, sin comentarios, directivas ni entradas. No sustituye al parser:
+// solo elige el diagnóstico cuando el parser devolvió cero canales.
+func m3uHeaderOnly(body []byte) bool {
+	for _, line := range bytes.Split(body, []byte("\n")) {
+		line = bytes.TrimSpace(line)
+		if len(line) == 0 {
+			continue
+		}
+		if bytes.EqualFold(line, []byte("#EXTM3U")) {
+			continue
+		}
+		return false
+	}
+	return true
 }

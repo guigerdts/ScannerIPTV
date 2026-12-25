@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 	"time"
 
@@ -129,7 +128,11 @@ func Build(ctx context.Context, cfg config.Config, cat *catalog.Catalog, opt Opt
 			Attrs:      attrs,
 			Directives: directives,
 		}
-		ch.RawEXTINF = synthesizeEXTINF(ch)
+		extinf, serr := m3u.SynthesizeEXTINF(ch.Name, ch.Attrs)
+		if serr != nil {
+			return nil, serr
+		}
+		ch.RawEXTINF = extinf
 		p.Channels = append(p.Channels, ch)
 		entry.Included = true
 		entry.Reason = "d5_allowed"
@@ -142,24 +145,6 @@ func Build(ctx context.Context, cfg config.Config, cat *catalog.Catalog, opt Opt
 type healthState string
 
 const healthHealthy healthState = "healthy"
-
-func synthesizeEXTINF(ch contract.Channel) string {
-	var b strings.Builder
-	b.WriteString("#EXTINF:-1")
-	for _, a := range ch.Attrs {
-		if strings.TrimSpace(a.Key) == "" || strings.TrimSpace(a.Value) == "" {
-			continue
-		}
-		b.WriteByte(' ')
-		b.WriteString(a.Key)
-		b.WriteString(`="`)
-		b.WriteString(strings.ReplaceAll(a.Value, `"`, `\"`))
-		b.WriteByte('"')
-	}
-	b.WriteByte(',')
-	b.WriteString(ch.Name)
-	return b.String()
-}
 
 // Publish atomically writes the planned M3U and records its redacted manifest.
 func Publish(ctx context.Context, cfg config.Config, cat *catalog.Catalog, opt Options, output string) (*Plan, string, error) {
@@ -202,8 +187,7 @@ func Publish(ctx context.Context, cfg config.Config, cat *catalog.Catalog, opt O
 		plan.ManifestError = err.Error()
 		return plan, "", nil
 	}
-	if _, err := os.Stat(output); err != nil {
-		return plan, id, err
-	}
+	// El rename atómico es el punto de commit: no se hace una comprobación
+	// posterior (os.Stat) que pueda convertir una publicación confirmada en error.
 	return plan, id, nil
 }

@@ -4,7 +4,7 @@ BIN := bin/iptvscan
 
 # Versión numérica efectiva: si HEAD tiene un tag exacto vX.Y.Z, se inyecta
 # X.Y.Z mediante -ldflags -X; sin tag exacto, el binario conserva el fallback
-# de desarrollo (0.5.0-dev en internal/cli/version.go). No depende de -buildvcs
+# de desarrollo (0.5.1-dev en internal/cli/version.go). No depende de -buildvcs
 # (-trimpath permanece activo) y admite BUILD_VERSION=... para pruebas locales.
 EXACT_TAG := $(shell git tag --points-at HEAD 2>/dev/null | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$$' | sort | tail -n 1)
 BUILD_VERSION ?= $(patsubst v%,%,$(EXACT_TAG))
